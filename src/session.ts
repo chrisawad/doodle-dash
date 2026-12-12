@@ -1,8 +1,17 @@
 import { useSyncExternalStore } from 'react'
 import { castActive, onCast, sendDisplay, stopCast } from './cast.ts'
 import { addInk } from './Board.tsx'
-import { createGame, applyAction, publicGame, type Action, type Difficulty, type Game } from './game.ts'
+import {
+  createGame,
+  applyAction,
+  publicGame,
+  MAX_PLAYERS,
+  type Action,
+  type Difficulty,
+  type Game,
+} from './game.ts'
 import type { Ink, Join, Request, Response, Role, Stroke } from './protocol.ts'
+import { checkpoint, forget, read, recover, refreshBackup, remember } from './recovery.ts'
 
 type Status = 'idle' | 'connecting' | 'connected' | 'reconnecting'
 type Session = {
@@ -10,8 +19,10 @@ type Session = {
   strokes: Stroke[]
   seat: Role | null
   code: string
+  isPublic: boolean
   status: Status
-  players: [boolean, boolean]
+  players: boolean[]
+  invite: string
   error: string
   miss: string
   tvCode: string
@@ -23,8 +34,10 @@ const initial: Session = {
   strokes: [],
   seat: null,
   code: '',
+  isPublic: false,
   status: 'idle',
   players: [false, false],
+  invite: '',
   error: '',
   miss: '',
   tvCode: '',
@@ -43,21 +56,6 @@ export function useSession() {
   return useSyncExternalStore(subscribe, () => current)
 }
 
-function remember(key: string, value: unknown) {
-  try {
-    if (value) sessionStorage.setItem(key, JSON.stringify(value))
-    else sessionStorage.removeItem(key)
-  } catch {
-    /* Storage can be disabled. Play still works in memory. */
-  }
-}
-function read(key: string) {
-  try {
-    return JSON.parse(sessionStorage.getItem(key) || 'null')
-  } catch {
-    return null
-  }
-}
 function set(update: Partial<Session>) {
   current = { ...current, ...update }
   for (const cb of listeners) cb()
@@ -65,7 +63,15 @@ function set(update: Partial<Session>) {
 
 function publish() {
   const { game, strokes } = current
-  mirror.send({ type: 'publish', game: game && publicGame(game, 'tv'), strokes, now: Date.now() })
+  const full = game && game.names.length + (game.queue?.length ?? 0) >= MAX_PLAYERS
+  const invite = !full && typeof current.seat === 'number' ? current.code : undefined
+  mirror.send({ type: 'publish', game: game && publicGame(game, 'tv'), strokes, now: Date.now(), invite })
+}
+
+let castInvite: { code: string; png: string } | undefined
+export function setCastInvite(code: string, png: string) {
+  castInvite = png ? { code, png } : undefined
+  if (png && castActive()) publish()
 }
 
 class Connection {
@@ -73,6 +79,7 @@ class Connection {
   peer?: ReturnType<typeof import('./peer.ts').openPeer>
   generation = 0
   retry?: number
+  failures = 0
   handshake?: Join
   shared: boolean
   key: string
@@ -84,29 +91,48 @@ class Connection {
     set(this.shared ? { tvStatus: value } : { status: value })
   }
   send(message: Request) {
-    if (this.shared && (message.type === 'publish' || message.type === 'ink')) sendDisplay(message)
+    if (this.shared && message.type === 'ink') sendDisplay(message)
+    if (this.shared && message.type === 'publish') {
+      const qr = castInvite && castInvite.code === message.invite ? castInvite.png : undefined
+      sendDisplay({ ...message, qr })
+    }
     if (this.peer) return this.peer.send(message)
     if (this.socket?.readyState === WebSocket.OPEN) this.socket.send(JSON.stringify(message))
   }
-  close() {
+  // Dropping a stale transport must never send a player-initiated leave.
+  detach() {
     clearTimeout(this.retry)
-    this.send({ type: 'leave' })
     this.generation++
     this.peer?.close()
     this.peer = undefined
     this.socket?.close()
     this.socket = undefined
+  }
+  close() {
+    this.send({ type: 'leave' })
+    this.detach()
+    if (this.handshake?.type === 'resume' && this.handshake.token.startsWith('host-')) {
+      remember('doodle-dash-v1-' + this.handshake.code, null)
+    }
+    this.failures = 0
     this.handshake = undefined
     remember(this.key, null)
+  }
+  resume() {
+    if (this.handshake?.type !== 'resume' && !(this.handshake?.type === 'watch' && current.code)) return
+    this.detach()
+    this.open(this.handshake, true)
   }
   open(handshake: Join, retry = false) {
     this.handshake = handshake
     this.status(retry ? 'reconnecting' : 'connecting')
+    if (retry && !navigator.onLine) return
     const version = ++this.generation
     const receive = (data: Response) => {
       if (version !== this.generation) return
       switch (data.type) {
         case 'welcome': {
+          this.failures = 0
           this.handshake =
             data.role === 'tv'
               ? { type: 'watch', code: data.code }
@@ -116,8 +142,12 @@ class Connection {
             set({ tvStatus: 'connected', tvCode: data.code, error: '' })
             publish()
           } else {
-            set({ seat: data.role, code: data.code, status: 'connected', error: '' })
-            if (data.role === 1 && location.search) history.replaceState({}, '', location.pathname)
+            if (this.handshake.type === 'resume' && !data.token.startsWith('host-')) {
+              checkpoint({ seat: this.handshake })
+            }
+            set({ seat: data.role, code: data.code, isPublic: !!data.public, status: 'connected', error: '' })
+            if (typeof data.role === 'number' && location.search)
+              history.replaceState({}, '', location.pathname)
             if (data.role === 'tv') history.replaceState({}, '', location.pathname + '?tv=' + data.code)
           }
           break
@@ -126,7 +156,16 @@ class Connection {
           if (!this.shared) {
             const game = data.game
             if (game?.deadline) game.deadline += Date.now() - data.now
-            set({ game, strokes: data.strokes, miss: '', error: '' })
+            const seat = typeof current.seat === 'number' ? (data.seat ?? current.seat) : current.seat
+            set({
+              game,
+              seat,
+              strokes: data.strokes,
+              invite: seat === 'tv' ? data.invite || '' : '',
+              miss: '',
+              error: '',
+            })
+            if (typeof current.seat === 'number') refreshBackup()
             publish()
           }
           break
@@ -153,14 +192,16 @@ class Connection {
     }
     const lost = () => {
       if (version !== this.generation) return
-      this.generation++
-      this.peer?.close()
-      this.peer = undefined
+      this.detach()
       if (this.handshake?.type === 'resume' || (this.handshake?.type === 'watch' && current.code)) {
         this.status('reconnecting')
-        this.retry = window.setTimeout(() => {
-          if (this.handshake) this.open(this.handshake, true)
-        }, 1500)
+        if (!navigator.onLine || (document.hidden && this.handshake?.type === 'resume')) return
+        this.retry = window.setTimeout(
+          () => {
+            if (this.handshake) this.open(this.handshake, true)
+          },
+          Math.min(8000, 750 * 2 ** Math.min(this.failures++, 4)),
+        )
       } else {
         this.reset()
         set({ error: 'Couldn’t connect. Check your connection and try again.' })
@@ -172,13 +213,14 @@ class Connection {
           if (version !== this.generation) return
           this.peer = openPeer(handshake, receive, lost)
         })
-        .catch(() =>
+        .catch(() => {
+          if (handshake.type === 'resume') return lost()
           receive({
             type: 'error',
             message: 'Couldn’t start direct play. Check your connection and reload.',
             fatal: true,
-          }),
-        )
+          })
+        })
       return
     }
     const url = new URL('/play', location.href)
@@ -206,9 +248,11 @@ class Connection {
         status: 'idle',
         seat: null,
         code: '',
+        isPublic: false,
         game: null,
         strokes: [],
         players: [false, false],
+        invite: '',
         miss: '',
       })
       publish()
@@ -242,13 +286,14 @@ export function leave() {
   room.reset()
   stopMirror()
   remember('dd-local', null)
+  forget()
   set(initial)
   if (location.search) history.replaceState({}, '', location.pathname)
 }
-export function start(names: [string, string], difficulty: Difficulty, rounds: number) {
+export function start(names: string[], difficulty: Difficulty, rounds: number) {
   const game = createGame(names, difficulty, rounds)
   set({ game, strokes: [], miss: '', error: '' })
-  remember('dd-local', { game, strokes: [] })
+  saveLocal(game, [])
   publish()
 }
 export function replay() {
@@ -267,7 +312,7 @@ export function act(action: Action) {
   if (applyAction(next, action)) {
     const strokes = next.phase === 'handoff' ? [] : current.strokes
     set({ game: next, strokes, miss: '', error: '' })
-    remember('dd-local', { game: next, strokes })
+    saveLocal(next, strokes)
     publish()
   }
 }
@@ -276,31 +321,69 @@ export function draw(ink: Ink) {
   set({ strokes: addInk(current.strokes, ink) })
   room.send({ type: 'ink', ink })
   mirror.send({ type: 'ink', ink })
+  if (current.seat === null) drawingSave ??= window.setTimeout(persistDrawing, 500)
 }
 
+let drawingSave: number | undefined
+function saveLocal(game: Game, strokes: Stroke[]) {
+  const local = { game, strokes }
+  remember('dd-local', local)
+  checkpoint({ local })
+}
 function persistDrawing() {
+  clearTimeout(drawingSave)
+  drawingSave = undefined
   const { game, strokes, seat } = current
-  if (game?.phase === 'drawing' && seat === null) remember('dd-local', { game, strokes })
+  if (game?.phase === 'drawing' && seat === null) saveLocal(game, strokes)
+}
+export function retryRoom() {
+  room.resume()
 }
 export function restore(query: URLSearchParams) {
-  window.addEventListener('pagehide', persistDrawing)
-  document.addEventListener('visibilitychange', () => {
-    if (document.hidden) persistDrawing()
-    else if (current.game?.phase === 'drawing' && current.seat === null) act({ type: 'timeout' })
+  let hiddenAt = 0
+  function suspend() {
+    hiddenAt = Date.now()
+    persistDrawing()
+    refreshBackup()
+  }
+  function wake() {
+    if (document.hidden) return
+    if (current.game?.phase === 'drawing' && current.seat === null) act({ type: 'timeout' })
+    // A sleeping phone may still report an open data channel after the
+    // network has dropped it. Rejoin with the original seat for a full sync.
+    const stale = hiddenAt && Date.now() - hiddenAt >= 5000
+    hiddenAt = 0
+    if (stale || current.status === 'reconnecting') room.resume()
+    if (stale || current.tvStatus === 'reconnecting') mirror.resume()
+  }
+  window.addEventListener('pagehide', suspend)
+  window.addEventListener('pageshow', (event) => {
+    if (event.persisted) wake()
   })
+  window.addEventListener('offline', () => {
+    suspend()
+    room.resume()
+    mirror.resume()
+  })
+  window.addEventListener('online', wake)
+  document.addEventListener('visibilitychange', () => (document.hidden ? suspend() : wake()))
   if (query.has('tv')) {
     const code = query.get('tv')
     if (code) connect({ type: 'watch', code })
     return
   }
-  if (query.has('join')) return
-  const local = read('dd-local')
-  const seat = read('dd-seat')
-  const screen = read('dd-screen')
-  if (seat) room.open(seat, true)
-  else if (local?.game) {
-    set({ game: local.game, strokes: local.strokes })
-    if (local.game.phase === 'drawing') act({ type: 'timeout' })
-  }
-  if (screen) mirror.open(screen, true)
+  const invite = query.get('join')?.toUpperCase() ?? null
+  const screen = read<Join>('dd-screen')
+  const restoring = recover(invite, ({ seat, local }) => {
+    if (seat) {
+      remember('dd-seat', seat)
+      room.open(seat, true)
+    } else if (local) {
+      set({ game: local.game, strokes: local.strokes })
+      saveLocal(local.game, local.strokes)
+      if (local.game.phase === 'drawing') act({ type: 'timeout' })
+    }
+    if (screen && invite === null) mirror.open(screen, true)
+  })
+  if (!restoring && screen && invite === null) mirror.open(screen, true)
 }

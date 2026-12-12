@@ -3,7 +3,10 @@ import test from 'node:test'
 import {
   applyAction,
   createGame,
+  dropPlayer,
+  MAX_PLAYERS,
   publicGame,
+  queuePlayer,
   validateName,
   validateNames,
   validateOptions,
@@ -140,4 +143,120 @@ test('invalid and duplicate actions cannot redraw choices or restart a turn', ()
   assert.ok(applyAction(game, { type: 'pick', index: 0 }, start))
   assert.equal(applyAction(game, { type: 'pick', index: 1 }, start + 30_000), false)
   assert.equal(game.deadline, start + 60_000)
+})
+
+test('late arrivals wait until a fresh game and never see prompts or score in the current one', () => {
+  const game = createGame(['Ari', 'Sol'], 'medium', 1)
+  beginDrawing(game)
+  const before = structuredClone(game)
+  queuePlayer(game, '  Dee  ')
+  queuePlayer(game, 'Bo')
+  assert.deepEqual(game, { ...before, queue: ['Dee', 'Bo'] })
+  for (const name of ['sol', ' dEE ', ' ']) assert.throws(() => queuePlayer(game, name), RangeError)
+  for (const seat of [2, 3, 'tv'] as const) {
+    const view = publicGame(game, seat)
+    assert.equal(view.word, '')
+    assert.deepEqual(view.queue, ['Dee', 'Bo'])
+    view.queue?.pop()
+  }
+  assert.deepEqual(game.queue, ['Dee', 'Bo'])
+  assert.equal(applyAction(game, { type: 'guess', text: game.word }, start, 2), false)
+  dropPlayer(game, 2)
+  assert.deepEqual(game, { ...before, queue: ['Bo'] })
+  for (let i = 0; i < 2; i++) {
+    if (i) beginDrawing(game)
+    assert.ok(applyAction(game, { type: 'solved' }, start))
+    assert.ok(applyAction(game, { type: 'next' }))
+  }
+  assert.equal(game.phase, 'finished')
+  assert.deepEqual(game.scores, [210, 210])
+  const next = createGame([...game.names, ...game.queue!], game.difficulty, game.rounds)
+  assert.deepEqual(next.names, ['Ari', 'Sol', 'Bo'])
+  assert.deepEqual(next.scores, [0, 0, 0])
+  assert.equal(next.turn, 0)
+})
+
+test('typed and spoken guesses credit only the artist and the correct active player', () => {
+  const game = createGame(['A', 'B', 'C', 'D'], 'hard')
+  assert.equal(applyAction(game, { type: 'ready' }, start, 2), false)
+  beginDrawing(game)
+  const before = structuredClone(game)
+  for (const seat of [-1, 0, 0.5, 4, NaN]) {
+    assert.equal(applyAction(game, { type: 'guess', text: game.word }, start, seat), false)
+    assert.equal(applyAction(game, { type: 'solved', guesser: seat }, start, 0), false)
+  }
+  assert.equal(applyAction(game, { type: 'solved', guesser: 2 }, start, 2), false)
+  assert.deepEqual(game, before)
+  assert.ok(applyAction(game, { type: 'guess', text: game.word }, start + 5000, 3))
+  assert.deepEqual(game.earned, [50, 0, 0, 155])
+  assert.ok(applyAction(game, { type: 'next' }))
+  beginDrawing(game)
+  assert.ok(applyAction(game, { type: 'solved', guesser: 0 }, start + 12_000, 1))
+  assert.deepEqual(game.earned, [148, 50, 0, 0])
+  assert.deepEqual(game.scores, [198, 50, 0, 155])
+})
+
+test('full groups rotate through ten rounds with three distinct private choices on every turn', () => {
+  const names = Array.from({ length: MAX_PLAYERS }, (_, i) => 'Player ' + i)
+  const game = createGame(names, 'easy', 10)
+  assert.throws(() => queuePlayer(game, 'extra'), RangeError)
+  assert.throws(() => createGame([...names, 'extra'], 'easy'), RangeError)
+  for (let turn = 0; turn < MAX_PLAYERS * 10; turn++) {
+    const artist = turn % MAX_PLAYERS
+    assert.equal(game.turn, turn)
+    assert.ok(applyAction(game, { type: 'ready' }))
+    assert.equal(new Set(publicGame(game, artist).choices).size, 3)
+    assert.deepEqual(publicGame(game, (artist + 1) % MAX_PLAYERS).choices, [])
+    assert.equal(applyAction(game, { type: 'pick', index: 0 }, start, (artist + 1) % MAX_PLAYERS), false)
+    assert.ok(applyAction(game, { type: 'pick', index: 0 }, start))
+    assert.equal(publicGame(game, artist).word, game.word)
+    assert.equal(publicGame(game, 'tv').word, '')
+    assert.ok(applyAction(game, { type: 'solved' }, start, artist))
+    assert.ok(applyAction(game, { type: 'next' }))
+  }
+  assert.equal(game.phase, 'finished')
+  assert.deepEqual(
+    game.scores,
+    names.map(() => 2100),
+  )
+})
+
+test('departing guessers keep the round, artist, secret and clock intact', () => {
+  const game = createGame(['A', 'B', 'C', 'D'], 'easy')
+  game.turn = 6
+  game.scores = [50, 100, 150, 200]
+  beginDrawing(game)
+  queuePlayer(game, 'E')
+  const word = game.word
+  dropPlayer(game, 1)
+  assert.equal(game.turn, 4)
+  dropPlayer(game, 2)
+  assert.equal(game.turn, 3)
+  assert.deepEqual(game.names, ['A', 'C'])
+  assert.deepEqual(game.scores, [50, 150])
+  assert.deepEqual(game.queue, ['E'])
+  assert.equal(game.deadline, start + 60_000)
+  assert.equal(publicGame(game, 1).word, word)
+  assert.equal(publicGame(game, 0).word, '')
+  assert.ok(applyAction(game, { type: 'guess', text: word }, start, 0))
+  assert.deepEqual(game.scores, [210, 200])
+})
+
+test('a departing artist leaves a clean handoff or finishes the last round', () => {
+  for (const turn of [1, 2, 5]) {
+    const game = createGame(['A', 'B', 'C'], 'easy', 2)
+    game.turn = turn
+    beginDrawing(game)
+    dropPlayer(game, turn % 3)
+    assert.equal(game.turn, turn === 5 ? 3 : turn)
+    assert.equal(game.phase, turn === 5 ? 'finished' : 'handoff')
+    assert.equal(game.word, '')
+    assert.deepEqual(game.choices, [])
+    assert.equal(game.deadline, 0)
+    assert.deepEqual(game.earned, [0, 0])
+    if (turn !== 5) {
+      assert.ok(applyAction(game, { type: 'ready' }))
+      assert.equal(publicGame(game, game.turn % 2).choices.length, 3)
+    }
+  }
 })

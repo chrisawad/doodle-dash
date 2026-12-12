@@ -1,12 +1,15 @@
 # Doodle Dash
 
-An installable drawing and guessing game for two people. The GitHub Pages build connects browsers directly using WebRTC. A separate Node version is included for groups who prefer a central room service or want to stream video to Google's default Chromecast receiver.
+An installable drawing and guessing game for two people on one phone or groups of up to eight on separate devices. [Play Doodle Dash](https://chrisawad.github.io/doodle-dash/). The GitHub Pages build connects browsers directly using WebRTC. A separate Node version is included for groups who prefer a central room service or want to stream video to Google's default Chromecast receiver.
 
 ## Play
 
 - **Pass & play** uses one phone. Enter both names and hand it to the named artist. The word hides automatically after the artist picks it. **Show word** toggles a private reminder on the phone.
-- **Two phones** lets a host choose the game settings and create a room. The other player scans the QR code, follows the invite link, or selects **Two phones → Join with a code** and enters their own name and the five-character code.
-- In **either mode**, the artist taps **Guessed it!** for a correct spoken answer. That immediately ends the turn. There is no microphone or voice recording. A second phone can also submit a typed answer, which the game checks automatically.
+- **2–8 phones → Private** lets a host choose settings and create a room. Others can scan the QR code, follow the invite link, or select **Join with a code** and enter their name and the five-character code.
+- **2–8 phones → Public** lets you enter a nickname and join any open public game or create your own. The first match closes the public listing. If there is no match, create a public game and wait for another player. People you don't know can see your nickname, drawings and guesses. Avoid sharing personal details.
+- **QR** opens a large invite on a player's phone or a small TV screen. Large TV views show the invite alongside the game. Anyone who scans the code can join. The first two players start playing. Up to six more can watch and wait for the next game. The host can finish the current game or choose **QR → Start next game** to bring everyone in early. A new game starts in round one with all scores at zero.
+- **Leave** removes a player and their score from a group. Everyone else keeps playing. If the artist leaves, the next artist draws. If only one active player remains and others are waiting, the next game starts with them. A game needs at least two people. Leaving a two-person game with nobody waiting closes the room.
+- Tap **Guessed it!** for a correct spoken answer and select the winner when several people are guessing. There is no microphone or voice recording. Other players can also type an answer on their phones. The first correct guess ends the turn.
 - Pick easy, medium or hard, then 1–10 rounds. The default is three. Each player draws once per round at the same difficulty. Every turn offers three fresh prompts. Choosing one starts the 60-second clock.
 - A correct guess earns the guesser 100 plus the whole seconds still displayed. The artist earns 50. A guess with 23 seconds left earns 123 and 50 respectively. This rewards quick guesses while giving the artist a reason to make the drawing clear. A timeout earns neither player any points.
 - Draw with a finger, mouse or pen. With a keyboard, focus the canvas and press Space to lower or lift the pen. Move with the arrow keys and hold Shift for larger steps. Use the toolbar arrow keys to pick a color or tool.
@@ -30,7 +33,13 @@ The Pages tests use a local signaling fixture and Chromium’s WebRTC data chann
 
 ### Live rooms on Pages
 
-The host phone keeps the game state and timer. PeerJS Cloud introduces the browsers, which exchange moves over an encrypted WebRTC data channel. No GitHub credentials are required to play. Keep the host tab open and active. Avoid sharing the short room code publicly. Network addresses and connection metadata are visible to the signaling infrastructure and peers. Restrictive networks can prevent a direct connection. Pass & play still works offline.
+The host phone keeps the game state and timer. PeerJS Cloud introduces the browsers, which exchange moves over encrypted WebRTC data channels. Public discovery supports eight simultaneous waiting hosts per site. A waiting slot carries only a room code and is released on match or departure. Private hosts and TV sessions never advertise. Network addresses and connection metadata are visible to the signaling infrastructure and peers. Restrictive networks can prevent a direct connection. Pass & play works offline.
+
+### Returning to a game
+
+Wake your phone or reopen the game in the same browser profile. The game automatically tries to recover your seat and synchronize with the host. The host needs to come back online for remote players to reconnect. **Retry now** starts another attempt immediately. The original turn clock keeps running while a screen sleeps.
+
+The game saves progress in the tab. If the tab closes, the game can restore a copy on the device for two hours after the last save. It includes the local game or the player's seat. A host also stores the board, scores, remaining words and room credentials. Leaving clears the active recovery copy. Private browsing, disabled storage, clearing site data or switching browsers can prevent recovery. Closing a tab does not send a departure. Use **Leave** while connected so the remaining group can continue and a connected player can take over hosting.
 
 ### Chromecast on Pages
 

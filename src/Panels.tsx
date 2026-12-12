@@ -37,8 +37,12 @@ export function Help({ close }: { close: () => void }) {
     <Modal title="How to play" close={close}>
       <ol className="help">
         <li>
-          <b>Pick a mode.</b> Pass one phone between you, or create a room and invite a friend on a second
-          phone.
+          <b>Pick a mode.</b> Pass one phone between you, invite friends to a private room, or choose Public
+          to find another player.
+        </li>
+        <li>
+          <b>Add players.</b> Tap QR to invite up to eight people. New arrivals watch until the next game. The
+          host can start it early from QR. Everyone starts over with zero points.
         </li>
         <li>
           <b>Choose in secret.</b> Each player draws once per round. Pick one of three words to start a
@@ -97,7 +101,10 @@ export function TV({ close, watch }: { close: () => void; watch: () => void }) {
 
   return (
     <Modal title="Cast to TV" close={close}>
-      <p>Only the drawing, timer and scores appear on TV. The answer stays hidden until the turn ends.</p>
+      <p>
+        The TV shows the drawing, timer and scores. In a room, it also shows a QR invite. Your word stays
+        hidden until the turn ends.
+      </p>
       {active ? (
         <button className="btn primary" onClick={stopCast}>
           <Cast />

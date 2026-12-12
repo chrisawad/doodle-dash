@@ -126,7 +126,7 @@ test('two phones sync with TV, resume, and credit both spoken and typed guesses'
   browser,
 }) => {
   await page.goto(root)
-  await page.getByText('Two phones').click()
+  await page.getByText('2–8 phones').click()
   await page.getByPlaceholder('Enter your name').fill('Ana')
   await oneRound(page)
   await press(page, 'Create room')
@@ -179,7 +179,7 @@ test('a remote player leaving ends the private TV session before another game ca
   browser,
 }) => {
   await page.goto(root)
-  await page.getByText('Two phones').click()
+  await page.getByText('2–8 phones').click()
   await page.getByPlaceholder('Enter your name').fill('Ana')
   await press(page, 'Create room')
   const code = await page.locator('.room-code').textContent()
@@ -206,6 +206,142 @@ test('a remote player leaving ends the private TV session before another game ca
     await tv.close()
     await guest.close()
   }
+})
+
+// Chromium can discard a tab without running pagehide. Simulate that only
+// after the periodic save has captured the drawing, without a fixed sleep.
+async function savedDrawing(page: Page, owner: 'host' | 'local') {
+  await page.waitForFunction((owner) => {
+    const backup = JSON.parse(localStorage.getItem('doodle-dash-recovery:' + location.pathname) || '{}')
+    return backup[owner]?.strokes?.length > 0
+  }, owner)
+}
+
+async function expectCleanStart(page: Page) {
+  await expect(page.getByRole('button', { name: 'Start game', exact: true })).toBeVisible()
+  expect(
+    await page.evaluate(() => localStorage.getItem('doodle-dash-recovery:' + location.pathname)),
+  ).toBeNull()
+  await expect(page.getByRole('button', { name: 'Leave game' })).toHaveCount(0)
+}
+
+test('private seats and ink survive a network drop and both phones reopening the game', async ({
+  browser,
+  baseURL,
+}) => {
+  test.setTimeout(60_000)
+  const phone = { baseURL, viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true }
+  const hostPhone = await browser.newContext(phone)
+  const guestPhone = await browser.newContext(phone)
+  try {
+    const host = await hostPhone.newPage()
+    const guest = await guestPhone.newPage()
+    await Promise.all([prepare(host), prepare(guest)])
+    await host.goto(root)
+    await host.getByText('2–8 phones').click()
+    await host.getByPlaceholder('Enter your name').fill('Rae')
+    await oneRound(host)
+    await press(host, 'Create room')
+    const code = await host.locator('.room-code').innerText()
+    // Exercise the invite button without touching the computer's clipboard.
+    await host.evaluate(() => Object.defineProperty(navigator, 'clipboard', { value: undefined }))
+    await press(host, 'Copy invite link')
+    const invite = await host.locator('.url').innerText()
+    expect(invite).toBe(new URL(root + '?join=' + code, host.url()).href)
+    await guest.goto(invite)
+    await guest.getByPlaceholder('Enter your name').fill('Lee')
+    await press(guest, 'Join game')
+    await expect(guest.getByText('Rae is picking a word…')).toBeVisible()
+    const word = await pick(host)
+    await expect(guest.locator('#guess')).toBeVisible()
+    await guestPhone.setOffline(true)
+    await expect(guest.getByText(/Reconnecting/)).toBeVisible()
+    await draw(host)
+    await guestPhone.setOffline(false)
+    await expect.poll(() => marked(guest), { timeout: 15_000 }).toBe(true)
+    if (pages) await savedDrawing(host, 'host')
+
+    // Both tabs really close. The retained contexts supply independent
+    // persistent storage, but neither new tab inherits sessionStorage.
+    await Promise.all([host.close(), guest.close()])
+    const artist = await hostPhone.newPage()
+    const guesser = await guestPhone.newPage()
+    await artist.goto(root)
+    await expect(artist.locator('.secret')).toHaveText(word, { timeout: 15_000 })
+    await guesser.goto(invite)
+    await expect(guesser.getByText('Rae is drawing')).toBeVisible({ timeout: 15_000 })
+    await expect(guesser.locator('.secret,.choices')).toHaveCount(0)
+    for (const view of [artist, guesser]) {
+      await expect(view.locator('.scores li > span')).toHaveText(['Rae', 'Lee'])
+      await expect.poll(() => marked(view)).toBe(true)
+    }
+    await press(artist, 'Undo')
+    await expect.poll(() => marked(guesser)).toBe(false)
+    await draw(artist)
+    await expect.poll(() => marked(guesser)).toBe(true)
+    await guesser.locator('#guess').fill(word)
+    await press(guesser, 'Send guess')
+    await expect(artist.getByText('Lee guessed it!')).toBeVisible()
+    const leePoints = Number(await artist.locator('.scores em').last().innerText())
+    expect(leePoints).toBeGreaterThan(100)
+    await press(guesser, 'Next turn')
+    const answer = await pick(guesser)
+    await draw(guesser)
+    await expect.poll(() => marked(artist)).toBe(true)
+    await artist.locator('#guess').fill(answer)
+    await press(artist, 'Send guess')
+    await expect(guesser.getByText('Rae guessed it!')).toBeVisible()
+    const raePoints = Number(await guesser.locator('.scores em').first().innerText())
+    expect(raePoints).toBeGreaterThan(100)
+    await press(artist, 'Final scores')
+    for (const view of [artist, guesser]) {
+      await expect(view.getByText('Final scores')).toBeVisible()
+      await expect(view.locator('.scores b')).toHaveText([raePoints + 50 + ' pts', leePoints + 50 + ' pts'])
+    }
+    await press(guesser, 'Leave game')
+    await expect(artist.getByText('The other player left the game.')).toBeVisible()
+    for (const view of [artist, guesser]) {
+      await view.reload()
+      await expectCleanStart(view)
+    }
+  } finally {
+    await Promise.all([hostPhone.close(), guestPhone.close()])
+  }
+})
+
+test('offline pass and play restores a closed tab and forgets a game after leaving', async ({
+  context,
+  page,
+}) => {
+  await page.goto(root)
+  await page.waitForFunction(() => navigator.serviceWorker.controller !== null)
+  await context.setOffline(true)
+  await page.getByPlaceholder('Player 1').fill('Rae')
+  await page.getByPlaceholder('Player 2').fill('Lee')
+  await press(page, 'Start game')
+  const word = await pick(page)
+  await draw(page)
+  await savedDrawing(page, 'local')
+  await page.close()
+  const restored = await context.newPage()
+  const response = await restored.goto(root)
+  expect(response?.fromServiceWorker()).toBe(true)
+  await expect(restored.locator('.secret')).toHaveText('Show word')
+  await expect.poll(() => marked(restored)).toBe(true)
+  await press(restored, 'Show word')
+  await expect(restored.locator('.secret')).toHaveText(word)
+  await press(restored, 'Guessed it!')
+  await expect(restored.getByText('Lee guessed it!')).toBeVisible()
+  await press(restored, 'Next turn')
+  await expect(restored.getByText('Pass to Lee')).toBeVisible()
+  await expect(restored.locator('.scores b').first()).toHaveText('50 pts')
+  await press(restored, 'Leave game')
+  await restored.getByRole('dialog').getByText('Leave game', { exact: true }).click()
+  await expectCleanStart(restored)
+  await restored.close()
+  const fresh = await context.newPage()
+  await fresh.goto(root)
+  await expectCleanStart(fresh)
 })
 
 test('landscape phones keep the drawing area, clock and spoken guess control within reach', async ({

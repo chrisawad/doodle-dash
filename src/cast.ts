@@ -6,7 +6,7 @@ import type { Request } from './protocol.ts'
 const appId = import.meta.env.VITE_CAST_APP_ID?.trim()
 export const customReceiver = Boolean(appId)
 const namespace = 'urn:x-cast:com.doodledash.display'
-type DisplayMessage = Extract<Request, { type: 'publish' | 'ink' }>
+type DisplayMessage = Extract<Request, { type: 'publish' | 'ink' }> & { qr?: string }
 type CastSession = {
   loadMedia(request: unknown): Promise<void>
   sendMessage(namespace: string, data: object): Promise<void>

@@ -1,8 +1,13 @@
 import { Peer, type DataConnection } from 'peerjs'
+import { advertise, findPublic } from './lobby.ts'
+import { checkpoint, read, remember } from './recovery.ts'
 import {
   applyAction,
   createGame,
+  dropPlayer,
+  MAX_PLAYERS,
   publicGame,
+  queuePlayer,
   validateName,
   validateNames,
   validateOptions,
@@ -13,13 +18,14 @@ import type { Ink, Join, Request, Response, Stroke } from './protocol.ts'
 type Host = {
   code: string
   token: string
-  guest: string
+  guests: string[]
+  invite?: string
   setup: Extract<Join, { type: 'create' | 'mirror' }>
   game: Game | null
   strokes: Stroke[]
 }
 type Receiver = (response: Response) => void
-type Visitor = 1 | 'tv'
+type Visitor = number | 'tv'
 const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
 const prefix = 'doodle-dash-v1-'
 const hostKey = (code: string) => prefix + code
@@ -38,18 +44,19 @@ function hostFor(request: Join): Host | null {
     return {
       code: random(5),
       token: 'host-' + random(32),
-      guest: '',
+      guests: [],
       setup: request,
       game: null,
       strokes: [],
     }
   }
   if (request.type !== 'resume' || !request.token.startsWith('host-')) return null
-  try {
-    const saved: Host = JSON.parse(sessionStorage.getItem(hostKey(request.code)) || 'null')
-    if (saved?.token === request.token && saved.code === request.code) return saved
-  } catch {
-    // Storage can be disabled in a private browser.
+  const saved = read<Host>(hostKey(request.code))
+  if (saved?.token === request.token && saved.code === request.code) {
+    // Preserve rooms opened before additional player seats were supported.
+    const legacy = (saved as Host & { guest?: string }).guest
+    saved.guests ??= legacy ? [legacy] : []
+    return saved
   }
   throw new RangeError('This room has closed. Create a new room to play again.')
 }
@@ -83,26 +90,33 @@ function validInk(ink: Ink) {
       : ink?.type === 'clear' || ink?.type === 'undo'
 }
 
-function isPair(data: number[]) {
-  return Array.isArray(data) && data.length === 2 && data.every((v) => Number.isSafeInteger(v) && v >= 0)
+function scores(data: number[], count: number) {
+  return Array.isArray(data) && data.length === count && data.every((v) => Number.isSafeInteger(v) && v >= 0)
 }
 
 function validResponse(data: Response) {
   switch (data?.type) {
     case 'state': {
       const { game, now, strokes } = data
+      if (
+        data.seat !== undefined &&
+        (!Number.isInteger(data.seat) || data.seat < 0 || data.seat >= MAX_PLAYERS)
+      )
+        return false
+      if (data.invite !== undefined && !/^[A-Z2-9]{5}$/.test(data.invite)) return false
       if (!Number.isFinite(now) || !Array.isArray(strokes) || strokes.length > 3000 || !strokes.every(stroke))
         return false
       return (
         game === null ||
         (game &&
           !validateNames(game.names) &&
+          (!game.queue || (Array.isArray(game.queue) && !validateNames([...game.names, ...game.queue]))) &&
           !validateOptions(game.difficulty, game.rounds) &&
-          isPair(game.scores) &&
-          isPair(game.earned) &&
+          scores(game.scores, game.names.length) &&
+          scores(game.earned, game.names.length) &&
           Number.isInteger(game.turn) &&
           game.turn >= 0 &&
-          game.turn < game.rounds * 2 &&
+          game.turn < game.rounds * game.names.length &&
           Number.isFinite(game.deadline) &&
           ['handoff', 'choose', 'drawing', 'result', 'finished'].includes(game.phase) &&
           typeof game.correct === 'boolean' &&
@@ -120,7 +134,8 @@ function validResponse(data: Response) {
     case 'presence':
       return (
         Array.isArray(data.players) &&
-        data.players.length === 2 &&
+        data.players.length >= 2 &&
+        data.players.length <= MAX_PLAYERS &&
         data.players.every((v) => typeof v === 'boolean') &&
         Number.isInteger(data.viewers)
       )
@@ -131,33 +146,39 @@ function validResponse(data: Response) {
   }
 }
 
-function sendTo(connection: DataConnection, message: Request | Response) {
+type Transfer = { type: 'transfer'; host: Host }
+function sendTo(connection: DataConnection, message: Request | Response | Transfer) {
   // PeerJS's binary serializer chunks larger board snapshots. Use a JSON string
   // inside it so the receiving end can cap the size before decoding any objects.
   if (connection.open) connection.send(JSON.stringify(message))
 }
 
-function startRoom(host: Host, receive: Receiver) {
+function startRoom(host: Host, receive: Receiver, matched: () => void) {
   const clients = new Map<DataConnection, Visitor>()
   const mirror = host.setup.type === 'mirror'
+  const isPublic = host.setup.type === 'create' && !!host.setup.public
   let clock: number | undefined
-  let checkpoint: number | undefined
+  let saveTimer: number | undefined
+  let transferred: Promise<void> | undefined
   let closed = false
   let coordinates = host.strokes.reduce((count, line) => count + line.points.length, 0)
 
   function save() {
-    clearTimeout(checkpoint)
-    checkpoint = undefined
+    clearTimeout(saveTimer)
+    saveTimer = undefined
     if (closed) return
-    try {
-      sessionStorage.setItem(hostKey(host.code), JSON.stringify(host))
-    } catch {
-      // The current match still works without refresh recovery.
-    }
+    remember(hostKey(host.code), host)
+    if (!mirror) checkpoint({ seat: { type: 'resume', code: host.code, token: host.token }, host })
   }
   function presence() {
-    const guest = [...clients.values()].includes(1)
-    const data: Response = { type: 'presence', players: [true, guest], viewers: clients.size - Number(guest) }
+    const players = Array<boolean>(Math.max(2, host.guests.length + 1)).fill(false)
+    players[0] = true
+    let viewers = 0
+    for (const role of clients.values()) {
+      if (role === 'tv') viewers++
+      else players[role] = true
+    }
+    const data: Response = { type: 'presence', players, viewers }
     receive(data)
     for (const client of clients.keys()) sendTo(client, data)
   }
@@ -165,6 +186,8 @@ function startRoom(host: Host, receive: Receiver) {
     return {
       type: 'state',
       game: host.game && publicGame(host.game, viewer),
+      seat: viewer === 'tv' ? undefined : viewer,
+      invite: mirror ? host.invite : undefined,
       strokes: viewer === 0 ? structuredClone(host.strokes) : host.strokes,
       now: Date.now(),
     }
@@ -184,20 +207,21 @@ function startRoom(host: Host, receive: Receiver) {
       sync()
     }
   }
+  function visibility() {
+    if (document.hidden) save()
+    else expire()
+  }
   function close(end: boolean) {
     if (closed) return
     if (!end) save()
     closed = true
     clearTimeout(clock)
-    clearTimeout(checkpoint)
+    clearTimeout(saveTimer)
     window.removeEventListener('pagehide', save)
     window.removeEventListener('pageshow', expire)
+    document.removeEventListener('visibilitychange', visibility)
     if (end) {
-      try {
-        sessionStorage.removeItem(hostKey(host.code))
-      } catch {
-        /* Storage disabled. */
-      }
+      remember(hostKey(host.code), null)
       for (const client of clients.keys()) {
         sendTo(client, { type: 'error', message: 'The host closed this room.', fatal: true })
       }
@@ -205,23 +229,80 @@ function startRoom(host: Host, receive: Receiver) {
     clients.clear()
   }
 
+  function restart(game: Game, names = [...game.names, ...(game.queue ?? [])]) {
+    host.game = createGame(names, game.difficulty, game.rounds)
+    host.strokes.length = coordinates = 0
+  }
+  function depart(game: Game, index: number) {
+    if (index < game.names.length && game.names.length === 2) {
+      restart(game, [game.names[1 - index], ...(game.queue ?? [])])
+    } else {
+      if (index === game.turn % game.names.length) host.strokes.length = coordinates = 0
+      dropPlayer(game, index)
+    }
+    if (index === 0) {
+      // The first connected remaining player takes over the room's original
+      // address. Other devices keep their tokens and automatically reconnect.
+      const successor =
+        [...clients].find(([client, role]) => client.open && role === 1) ??
+        [...clients].find(
+          ([client, role]) => client.open && typeof role === 'number' && role <= host.game!.names.length,
+        )
+      if (!successor) return close(true)
+      const next = (successor[1] as number) - 1
+      if (next) {
+        const updated = host.game!
+        for (const values of [updated.names, updated.scores, updated.earned, host.guests]) {
+          const old = values[0]
+          values[0] = values[next]
+          values[next] = old
+        }
+        const artist = updated.turn % updated.names.length
+        if (artist === 0) updated.turn += next
+        else if (artist === next) updated.turn -= next
+      }
+      host.guests.shift()
+      transferred = new Promise<void>((done) => {
+        const timer = window.setTimeout(done, 5000)
+        successor[0].on('data', (message) => {
+          if (message !== 'saved') return
+          clearTimeout(timer)
+          done()
+        })
+      })
+      sendTo(successor[0], { type: 'transfer', host: { ...host, token: 'host-' + random(32) } })
+      close(false)
+      remember(hostKey(host.code), null)
+      return
+    }
+    host.guests.splice(index - 1, 1)
+    for (const [client, role] of clients) {
+      if (role === index) clients.delete(client)
+      else if (typeof role === 'number' && role > index) clients.set(client, role - 1)
+    }
+    sync()
+    presence()
+  }
   function play(message: Request, from?: DataConnection) {
     if (closed) return
-    if (from && clients.get(from) !== 1) return
+    const index = from ? clients.get(from) : 0
+    if (typeof index !== 'number') return
     if (message.type === 'leave') {
+      if (host.game && !mirror && host.guests.length >= 2) return depart(host.game, index)
       close(true)
       if (from) receive({ type: 'error', message: 'The other player left the game.', fatal: true })
       return
     }
     if (mirror && !from && message.type === 'publish') {
       host.game = message.game && publicGame(message.game, 'tv')
+      host.invite = message.invite
       host.strokes = structuredClone(message.strokes)
       coordinates = host.strokes.reduce((n, line) => n + line.points.length, 0)
       return sync()
     }
     const game = host.game
-    if (!game) return
-    const artist = mirror || game.turn % 2 === Number(!!from)
+    if (!game || index >= game.names.length) return
+    const artist = mirror || game.turn % game.names.length === index
     if (!mirror && game.phase === 'drawing' && Date.now() >= game.deadline) return expire()
     if (message.type === 'ink' && artist && game.phase === 'drawing') {
       const { ink } = message
@@ -244,25 +325,26 @@ function startRoom(host: Host, receive: Receiver) {
         }
         coordinates += pts.length
       }
-      checkpoint ??= window.setTimeout(save, 500)
+      saveTimer ??= window.setTimeout(save, 500)
       if (from) receive({ type: 'ink', ink })
       for (const client of clients.keys()) if (client !== from) sendTo(client, message)
       return
     }
     if (mirror) return
-    if (message.type === 'replay' && !from && game.phase === 'finished') {
-      host.game = createGame(game.names, game.difficulty, game.rounds)
+    if (message.type === 'replay' && !from && (game.phase === 'finished' || game.queue?.length)) {
+      restart(game)
     } else if (message.type === 'action' && message.action) {
       const { action } = message
       if (action.type === 'guess') {
         if (artist || typeof action.text !== 'string' || !action.text.trim() || action.text.length > 100)
           return
       } else if (!artist && action.type !== 'next' && action.type !== 'timeout') return
-      if (!applyAction(game, action)) {
+      if (!applyAction(game, action, Date.now(), index)) {
         if (action.type === 'guess' && game.phase === 'drawing') {
           const miss: Response = { type: 'miss', text: action.text.trim() }
           receive(miss)
-          for (const [client, role] of clients) if (role === 1) sendTo(client, miss)
+          for (const [client, role] of clients)
+            if (typeof role === 'number' && role < game.names.length) sendTo(client, miss)
         }
         return
       }
@@ -292,29 +374,41 @@ function startRoom(host: Host, receive: Receiver) {
         }
         if (!('code' in data) || data.code !== host.code) return drop()
         let role: Visitor
-        if (data.type === 'watch') {
+        if (data.type === 'watch' && !isPublic) {
           if (clients.size >= 8) throw new RangeError('Too many screens are watching.')
           role = 'tv'
-        } else if (data.type === 'join' && host.setup.type === 'create') {
-          if (host.game) throw new RangeError('This room already has two players.')
+        } else if (
+          (data.type === 'join' || data.type === 'joinPublic') &&
+          (data.type === 'joinPublic' ? isPublic : !isPublic || data.invited === true) &&
+          host.setup.type === 'create'
+        ) {
           const { name, difficulty, rounds } = host.setup
-          host.game = createGame([name, data.name], difficulty, rounds)
-          host.guest = 'guest-' + random(32)
-          role = 1
-        } else if (data.type === 'resume' && host.guest && data.token === host.guest) {
+          if (host.game) {
+            if (data.type === 'joinPublic') throw new RangeError('This game has already started.')
+            queuePlayer(host.game, data.name)
+          } else host.game = createGame([name, data.name], difficulty, rounds)
+          role = host.guests.push('guest-' + random(32))
+          matched()
+        } else if (data.type === 'resume' && host.guests.includes(data.token)) {
+          role = host.guests.indexOf(data.token) + 1
           for (const [prior, seat] of clients) {
-            if (seat === 1) {
+            if (seat === role) {
               clients.delete(prior)
               sendTo(prior, { type: 'error', message: 'Your seat was reopened.', fatal: true })
               window.setTimeout(() => prior.close(), 100)
             }
           }
-          role = 1
         } else throw new RangeError('Your seat is unavailable.')
         clearTimeout(timer)
         clients.set(client, role)
-        sendTo(client, { type: 'welcome', code: host.code, role, token: role === 1 ? host.guest : '' })
-        if (data.type === 'join') sync()
+        sendTo(client, {
+          type: 'welcome',
+          code: host.code,
+          role,
+          token: role === 'tv' ? '' : host.guests[role - 1],
+          public: isPublic || undefined,
+        })
+        if (data.type === 'join' || data.type === 'joinPublic') sync()
         else sendTo(client, state(role))
         presence()
       } catch (error) {
@@ -330,13 +424,28 @@ function startRoom(host: Host, receive: Receiver) {
 
   window.addEventListener('pagehide', save)
   window.addEventListener('pageshow', expire)
+  document.addEventListener('visibilitychange', visibility)
   if (host.game?.phase === 'drawing' && !mirror) applyAction(host.game, { type: 'timeout' })
   function start() {
-    receive({ type: 'welcome', role: mirror ? 'mirror' : 0, code: host.code, token: host.token })
+    receive({
+      type: 'welcome',
+      role: mirror ? 'mirror' : 0,
+      code: host.code,
+      token: host.token,
+      public: isPublic || undefined,
+    })
     sync()
     presence()
   }
-  return { start, accept, play, close }
+  return {
+    start,
+    accept,
+    play,
+    close,
+    get transferred() {
+      return transferred
+    },
+  }
 }
 
 /** PeerServer only introduces browsers. All names, prompts and strokes travel
@@ -349,16 +458,24 @@ export function openPeer(request: Join, receive: Receiver, lost: () => void) {
   let ready = false
   let attempts = 0
   let retry: number | undefined
-  const timeout = window.setTimeout(() => fail('Couldn’t connect. Check the room code and network.'), 20_000)
+  let cancelLobby: (() => void) | undefined
+  const tried: string[] = []
+  let nameConflict = ''
+  const timeout = window.setTimeout(() => {
+    if (request.type === 'resume') disconnected()
+    else fail('Couldn’t connect. Check your network and try again.')
+  }, 20_000)
 
   function close(flush = false) {
     if (closed) return
     closed = true
     clearTimeout(timeout)
     clearTimeout(retry)
+    cancelLobby?.()
     room?.close(false)
     const current = peer
-    if (flush) window.setTimeout(() => current?.destroy(), 150)
+    if (room?.transferred) void room.transferred.then(() => current?.destroy())
+    else if (flush) window.setTimeout(() => current?.destroy(), 150)
     else current?.destroy()
   }
   function fail(message: string) {
@@ -372,11 +489,33 @@ export function openPeer(request: Join, receive: Receiver, lost: () => void) {
     lost()
   }
 
+  function search() {
+    if (closed || request.type !== 'joinPublic') return
+    const old = peer
+    peer = undefined
+    old?.destroy()
+    cancelLobby = findPublic(
+      request.name,
+      (code) => {
+        tried.push(code)
+        dial()
+      },
+      (message) => fail(nameConflict || message),
+      tried,
+    )
+  }
+
   function dial() {
     if (closed) return
     try {
       const host = hostFor(request)
-      const code = host?.code ?? ('code' in request ? request.code.trim().toUpperCase() : '')
+      const code =
+        host?.code ??
+        (request.type === 'joinPublic'
+          ? tried.at(-1)!
+          : 'code' in request
+            ? request.code.trim().toUpperCase()
+            : '')
       if (!/^[A-Z2-9]{5}$/.test(code)) return fail('Enter a five-character room code.')
       if (!('RTCPeerConnection' in window)) return fail('This browser can’t connect to another screen.')
       const client = new Peer(host ? hostKey(code) : prefix + random(24), { secure: true, debug: 0 })
@@ -392,36 +531,93 @@ export function openPeer(request: Join, receive: Receiver, lost: () => void) {
       client.on('open', () => {
         if (!current() || ready) return
         if (host) {
-          clearTimeout(timeout)
-          ready = true
-          room = startRoom(host, receive)
-          room.start()
+          const start = () => {
+            if (!current()) return
+            clearTimeout(timeout)
+            ready = true
+            room = startRoom(host, receive, () => cancelLobby?.())
+            room.start()
+          }
+          if (host.setup.type === 'create' && host.setup.public && !host.game) {
+            cancelLobby = advertise(code, start, (message) => {
+              if (ready || request.type === 'resume') disconnected()
+              else fail(message)
+            })
+          } else start()
           return
         }
         const channel = client.connect(hostKey(code), { reliable: true })
         link = channel
         channel.on('open', () => {
-          if (current() && 'code' in request) sendTo(channel, { ...request, code })
+          if (current() && ('code' in request || request.type === 'joinPublic'))
+            sendTo(channel, { ...request, code })
         })
         channel.on('data', (raw) => {
           if (!current()) return
           try {
             if (typeof raw !== 'string' || raw.length > 2_000_000) return fail('Invalid room data.')
-            const data = JSON.parse(raw) as Response
+            const data = JSON.parse(raw) as Response | Transfer
+            if (data.type === 'transfer') {
+              const takeover = data.host
+              if (
+                !ready ||
+                request.type === 'watch' ||
+                takeover?.code !== code ||
+                takeover.setup?.type !== 'create' ||
+                !/^host-[A-Z2-9]{32}$/.test(takeover.token) ||
+                !takeover.game ||
+                !Array.isArray(takeover.game.deck) ||
+                !Array.isArray(takeover.guests) ||
+                takeover.guests.length !==
+                  takeover.game.names.length + (takeover.game.queue?.length ?? 0) - 1 ||
+                !takeover.guests.every((t) => /^guest-[A-Z2-9]{32}$/.test(t)) ||
+                !validResponse({
+                  type: 'state',
+                  game: takeover.game,
+                  strokes: takeover.strokes,
+                  now: Date.now(),
+                })
+              )
+                return fail('Invalid room handoff.')
+              remember(hostKey(code), takeover)
+              checkpoint({ seat: { type: 'resume', code, token: takeover.token }, host: takeover })
+              receive({
+                type: 'welcome',
+                code,
+                role: 0,
+                token: takeover.token,
+                public: takeover.setup.public,
+              })
+              channel.send('saved')
+              // Allow the receipt to flush. The old owner will disconnect
+              // everyone as soon as it arrives, releasing the original code.
+              window.setTimeout(disconnected, 500)
+              return
+            }
             if (
               data.type === 'welcome' &&
               !ready &&
               data.code === code &&
               (request.type === 'watch'
                 ? data.role === 'tv'
-                : data.role === 1 && /^guest-[A-Z2-9]{32}$/.test(data.token))
+                : typeof data.role === 'number' &&
+                  data.role >= 1 &&
+                  data.role < MAX_PLAYERS &&
+                  Number.isInteger(data.role) &&
+                  /^guest-[A-Z2-9]{32}$/.test(data.token))
             ) {
               clearTimeout(timeout)
               ready = true
             } else if (!validResponse(data) || (!ready && data.type !== 'error')) {
               return fail('Invalid room data.')
             }
-            if (data.type === 'error' && data.fatal) return fail(data.message)
+            if (data.type === 'error' && data.fatal) {
+              if (!ready && request.type === 'joinPublic') {
+                if (data.message === 'Choose two different names.') nameConflict = data.message
+                return search()
+              }
+              return fail(data.message)
+            }
             receive(data)
           } catch {
             fail('Invalid room data.')
@@ -438,8 +634,9 @@ export function openPeer(request: Join, receive: Receiver, lost: () => void) {
         if (!current()) return
         // A failed incoming negotiation must not end an existing match.
         if (ready && host && (err.type === 'webrtc' || err.type === 'peer-unavailable')) return
-        if (ready) return disconnected()
+        if (ready || request.type === 'resume') return disconnected()
         if (err.type === 'peer-unavailable' || err.type === 'unavailable-id') {
+          if (request.type === 'joinPublic') return search()
           if ((request.type !== 'join' || attempts < 1) && attempts++ < 6) {
             peer = undefined
             client.destroy()
@@ -461,7 +658,7 @@ export function openPeer(request: Join, receive: Receiver, lost: () => void) {
     }
   }
 
-  queueMicrotask(dial)
+  queueMicrotask(request.type === 'joinPublic' ? search : dial)
   return {
     send(message: Request) {
       if (closed) return

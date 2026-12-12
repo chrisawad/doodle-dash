@@ -7,6 +7,8 @@ import {
   Smartphone,
   ArrowLeftRight,
   KeyRound,
+  LockKeyhole,
+  Globe,
   Copy,
   Check,
 } from 'lucide-react'
@@ -16,6 +18,12 @@ import { start, connect, useSession, clearError } from './session.ts'
 import { Face, Star } from './Art.tsx'
 
 type Mode = 'local' | 'create' | 'join' | 'watch'
+const submitLabels = {
+  local: 'Start game',
+  create: 'Create room',
+  join: 'Join game',
+  watch: 'Watch game',
+}
 
 function Phones({ pair = false }: { pair?: boolean }) {
   return pair ? (
@@ -51,6 +59,7 @@ export function CopyLink({ href, label = 'Copy link' }: { href: string; label?: 
       <button
         type="button"
         className="btn quiet"
+        aria-label={label}
         onClick={async () => {
           try {
             await navigator.clipboard.writeText(href)
@@ -69,7 +78,19 @@ export function CopyLink({ href, label = 'Copy link' }: { href: string; label?: 
   )
 }
 export function Waiting() {
-  const { code } = useSession()
+  const { code, isPublic } = useSession()
+  if (isPublic) {
+    return (
+      <section className="panel center">
+        <Globe className="public-badge" aria-hidden="true" />
+        <h2>Public game</h2>
+        <p className="waiting" role="status">
+          Waiting for another player…
+        </p>
+        <p>Anyone can join. Keep this screen open or tap Leave to close the game.</p>
+      </section>
+    )
+  }
   const href = new URL(import.meta.env.BASE_URL + '?join=' + code, location.origin).href
   return (
     <section className="panel center">
@@ -89,18 +110,27 @@ export function Setup({ mode, onMode }: { mode: Mode; onMode: (mode: Mode) => vo
   const [rounds, setRounds] = useState(3)
   const [difficulty, choose] = useState<Difficulty>('easy')
   const [issue, report] = useState('')
+  const [visibility, setVisibility] = useState<'private' | 'public'>('private')
+  const [joiningPublic, setJoiningPublic] = useState(false)
   const params = new URLSearchParams(location.search)
   const busy = status === 'connecting' || status === 'reconnecting'
   const local = mode === 'local'
   const watch = mode === 'watch'
   const joining = mode === 'join' || watch
+  const publicGame = mode === 'create' && visibility === 'public'
+  const publicJoin = publicGame && joiningPublic
+  const nameLabel = publicGame ? 'Your nickname' : 'Your name'
+  const nameHint = publicGame ? 'Enter a nickname' : 'Enter your name'
+  const submitLabel = publicGame ? 'Create public game' : submitLabels[mode]
   function change(value: Mode) {
     onMode(value)
+    setVisibility('private')
     report('')
     clearError()
   }
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
+    if (busy) return
     const form = event.currentTarget
     const values = new FormData(form)
     const names: [string, string] = [String(values.get('name') || ''), String(values.get('friend') || '')]
@@ -116,13 +146,18 @@ export function Setup({ mode, onMode }: { mode: Mode; onMode: (mode: Mode) => vo
       .toUpperCase()
     if (local) start(names, difficulty, rounds)
     else if (watch) connect({ type: 'watch', code })
-    else if (mode === 'create') connect({ type: 'create', name: names[0], difficulty, rounds })
-    else connect({ type: 'join', code, name: names[0] })
+    else if (publicGame) {
+      const join = (event.nativeEvent as SubmitEvent).submitter?.getAttribute('name') === 'joinPublic'
+      setJoiningPublic(join)
+      if (join) connect({ type: 'joinPublic', name: names[0] })
+      else connect({ type: 'create', name: names[0], difficulty, rounds, public: true })
+    } else if (mode === 'create') connect({ type: 'create', name: names[0], difficulty, rounds })
+    else connect({ type: 'join', code, name: names[0], invited: params.has('invite') })
   }
 
   return (
     <form
-      className="panel setup"
+      className={mode === 'create' ? 'panel setup two-phones' : 'panel setup'}
       method="post"
       action={import.meta.env.BASE_URL}
       aria-label="Game setup"
@@ -138,7 +173,7 @@ export function Setup({ mode, onMode }: { mode: Mode; onMode: (mode: Mode) => vo
           <p>Enter the code shown on the host’s phone.</p>
         </div>
       ) : (
-        <fieldset>
+        <fieldset disabled={busy}>
           <legend>Play mode</legend>
           <div className="options modes">
             {(['local', 'create'] as const).map((item, i) => (
@@ -154,7 +189,32 @@ export function Setup({ mode, onMode }: { mode: Mode; onMode: (mode: Mode) => vo
                 />
                 <label htmlFor={item}>
                   <Phones pair={!!i} />
-                  {i ? 'Two phones' : 'Pass & play'}
+                  {i ? '2–8 phones' : 'Pass & play'}
+                </label>
+              </div>
+            ))}
+          </div>
+        </fieldset>
+      )}
+      {mode === 'create' && (
+        <fieldset disabled={busy}>
+          <legend className="sr">Game visibility</legend>
+          <div className="options visibility">
+            {(['private', 'public'] as const).map((value) => (
+              <div key={value}>
+                <input
+                  className="sr"
+                  id={value}
+                  type="radio"
+                  name="visibility"
+                  value={value}
+                  checked={visibility === value}
+                  onChange={() => setVisibility(value)}
+                />
+                <label htmlFor={value}>
+                  {value === 'private' ? <LockKeyhole aria-hidden="true" /> : <Globe aria-hidden="true" />}
+                  {value === 'private' ? 'Private' : 'Public'}
+                  {visibility === value && <Check aria-hidden="true" />}
                 </label>
               </div>
             ))}
@@ -163,13 +223,18 @@ export function Setup({ mode, onMode }: { mode: Mode; onMode: (mode: Mode) => vo
       )}
       {!watch && (
         <fieldset>
-          <legend>{local ? 'Players' : 'Your name'}</legend>
+          <legend>{local ? 'Players' : nameLabel}</legend>
+          {publicGame && (
+            <p className="public-hint" id="public-hint">
+              Use a nickname. Other players can see it, your drawings and your guesses.
+            </p>
+          )}
           <div className="names">
             {(local ? [0, 1] : [0]).map((i) => (
-              <div className="name-box" key={i}>
+              <div className="name-box" key={publicGame ? 'nickname' : i}>
                 <label htmlFor={'player' + i}>
                   <Face player={mode === 'join' ? 1 : i} />
-                  <span className="sr">{local ? 'Player ' + (i + 1) : 'Your name'}</span>
+                  <span className="sr">{local ? 'Player ' + (i + 1) : nameLabel}</span>
                 </label>
                 <input
                   id={'player' + i}
@@ -177,11 +242,11 @@ export function Setup({ mode, onMode }: { mode: Mode; onMode: (mode: Mode) => vo
                   type="text"
                   maxLength={16}
                   required
-                  autoComplete={`section-p${i} nickname`}
-                  placeholder={local ? 'Player ' + (i + 1) : 'Enter your name'}
+                  autoComplete={publicGame ? 'section-public nickname' : `section-p${i} nickname`}
+                  placeholder={local ? 'Player ' + (i + 1) : nameHint}
                   enterKeyHint={(!i && local) || joining ? 'next' : 'done'}
                   aria-invalid={!!issue}
-                  aria-describedby={issue ? 'name-issue' : undefined}
+                  aria-describedby={issue ? 'name-issue' : publicGame ? 'public-hint' : undefined}
                 />
               </div>
             ))}
@@ -192,6 +257,20 @@ export function Setup({ mode, onMode }: { mode: Mode; onMode: (mode: Mode) => vo
             </p>
           )}
         </fieldset>
+      )}
+      {publicGame && (
+        <>
+          {error && joiningPublic && (
+            <p role="alert" className="error">
+              {error}
+            </p>
+          )}
+          <button className="btn primary public-action" type="submit" name="joinPublic" disabled={busy}>
+            {busy && joiningPublic ? 'Connecting…' : 'Join public game'}
+            <ArrowRight aria-hidden="true" />
+          </button>
+          <p className="public-divider">Or create your own</p>
+        </>
       )}
       {joining ? (
         <div className="code-input">
@@ -266,24 +345,17 @@ export function Setup({ mode, onMode }: { mode: Mode; onMode: (mode: Mode) => vo
           </div>
         </>
       )}
-      {error && (
+      {error && !publicJoin && (
         <p role="alert" className="error">
           {error}
         </p>
       )}
-      <button className="btn primary" type="submit" disabled={busy}>
-        {busy
-          ? 'Connecting…'
-          : local
-            ? 'Start game'
-            : watch
-              ? 'Watch game'
-              : joining
-                ? 'Join game'
-                : 'Create room'}
-        <ArrowRight />
+      <button className={publicGame ? 'btn public-action' : 'btn primary'} type="submit" disabled={busy}>
+        {publicGame && <Plus aria-hidden="true" />}
+        {busy && !publicJoin ? 'Connecting…' : submitLabel}
+        {!publicGame && <ArrowRight aria-hidden="true" />}
       </button>
-      {!local && (
+      {!local && !publicGame && (
         <button
           className="text-action"
           type="button"

@@ -6,8 +6,11 @@ import { WebSocket, WebSocketServer } from 'ws'
 import {
   applyAction,
   createGame,
+  dropPlayer,
+  MAX_PLAYERS,
   normalizeName,
   publicGame,
+  queuePlayer,
   TURN_SECONDS,
   validateName,
   validateNames,
@@ -39,6 +42,8 @@ function allowedOrigin({ headers }: IncomingMessage) {
 
 type Room = {
   code: string
+  public: boolean
+  invite?: string
   host?: Pick<Game, 'rounds' | 'difficulty'> & { name: string }
   tokens: Map<string, Role>
   clients: Map<WebSocket, Role>
@@ -60,16 +65,26 @@ function error(socket: WebSocket, message: string, fatal = false) {
   if (fatal) socket.close(4000)
 }
 
+function roster(game: Game) {
+  return [...game.names, ...(game.queue ?? [])]
+}
+
 function presence(room: Room) {
   const roles = [...room.clients.values()]
-  const players: [boolean, boolean] = [roles.includes(0) || roles.includes('mirror'), roles.includes(1)]
+  const count = room.game ? roster(room.game).length : 2
+  const players = Array.from(
+    { length: count },
+    (_, i) => roles.includes(i) || (i === 0 && roles.includes('mirror')),
+  )
   const viewers = roles.filter((role) => role === 'tv').length
   for (const client of room.clients.keys()) send(client, { type: 'presence', players, viewers })
 }
 
 function snapshot(room: Room, socket: WebSocket, role: Role) {
-  const game = room.game && publicGame(room.game, role === 'mirror' ? 'tv' : role)
-  send(socket, { type: 'state', game, strokes: room.strokes, now: Date.now() })
+  const seat = typeof role === 'number' ? role : undefined
+  const game =
+    room.game && publicGame(room.game, seat !== undefined && seat < room.game.names.length ? seat : 'tv')
+  send(socket, { type: 'state', game, seat, invite: room.invite, strokes: room.strokes, now: Date.now() })
 }
 
 function sync(room: Room) {
@@ -140,15 +155,17 @@ function draw(room: Room, ink: Ink): Ink {
   }
 }
 
-function validScores(points: [number, number]) {
+function validScores(points: number[], count: number) {
   return (
-    Array.isArray(points) && points.length === 2 && points.every((v) => Number.isSafeInteger(v) && v >= 0)
+    Array.isArray(points) && points.length === count && points.every((v) => Number.isSafeInteger(v) && v >= 0)
   )
 }
 
 // The shared phone owns this game. Accept only fields intended for a public display.
 function publish(room: Room, data: Extract<Request, { type: 'publish' }>) {
-  const { game, strokes, now } = data
+  const { game, strokes, now, invite } = data
+  if (invite !== undefined && (typeof invite !== 'string' || !/^[A-Z2-9]{5}$/.test(invite)))
+    throw new RangeError('Invalid TV invite.')
   if (!Array.isArray(strokes) || strokes.length > maxStrokes) throw new RangeError('Invalid board.')
   const board = strokes.map(cleanStroke)
   const coordinates = board.reduce((n, stroke) => n + stroke.points.length, 0)
@@ -156,15 +173,30 @@ function publish(room: Room, data: Extract<Request, { type: 'publish' }>) {
   if (game === null) {
     room.game = null
   } else {
-    const { names, scores, earned, difficulty, rounds, turn, phase, deadline, correct, word } = game
+    const {
+      names,
+      scores,
+      earned,
+      difficulty,
+      rounds,
+      turn,
+      phase,
+      deadline,
+      correct,
+      word,
+      queue = [],
+    } = game
     if (
       validateNames(names) ||
+      !Array.isArray(queue) ||
+      names.length + queue.length > MAX_PLAYERS ||
+      validateNames([...names, ...queue]) ||
       validateOptions(difficulty, rounds) ||
-      !validScores(scores) ||
-      !validScores(earned) ||
+      !validScores(scores, names.length) ||
+      !validScores(earned, names.length) ||
       !Number.isInteger(turn) ||
       turn < 0 ||
-      turn >= rounds * 2 ||
+      turn >= rounds * names.length ||
       !['handoff', 'choose', 'drawing', 'result', 'finished'].includes(phase) ||
       !Number.isFinite(deadline) ||
       (now !== undefined && !Number.isFinite(now)) ||
@@ -177,7 +209,8 @@ function publish(room: Room, data: Extract<Request, { type: 'publish' }>) {
     const remaining = Math.max(0, Math.min(TURN_SECONDS * 1000, deadline - (now ?? Date.now())))
     room.game = publicGame(
       {
-        names: [normalizeName(names[0]), normalizeName(names[1])],
+        names: names.map(normalizeName),
+        queue: queue.map(normalizeName),
         scores,
         earned,
         difficulty,
@@ -192,6 +225,7 @@ function publish(room: Room, data: Extract<Request, { type: 'publish' }>) {
       'tv',
     )
   }
+  room.invite = invite
   room.strokes = board
   room.coordinates = coordinates
   sync(room)
@@ -220,7 +254,9 @@ function play(room: Room, socket: WebSocket, role: Role, data: Request) {
   room.lastActive = Date.now()
   if (data.type === 'publish' && role === 'mirror') return publish(room, data)
   if (!game) return error(socket, 'Waiting for the game to start.')
-  const artist = role === 'mirror' || role === game.turn % 2
+  if (typeof role === 'number' && role >= game.names.length)
+    return error(socket, 'You’re waiting for the next game.')
+  const artist = role === 'mirror' || role === game.turn % game.names.length
   if (data.type === 'ink' && artist) {
     // A few final points can still be in transit when the guesser wins.
     if (game.phase !== 'drawing') return
@@ -234,8 +270,8 @@ function play(room: Room, socket: WebSocket, role: Role, data: Request) {
     }
     return
   }
-  if (data.type === 'replay' && role === 0 && game.phase === 'finished') {
-    room.game = createGame(game.names, game.difficulty, game.rounds)
+  if (data.type === 'replay' && role === 0 && (game.phase === 'finished' || game.queue?.length)) {
+    room.game = createGame(roster(game), game.difficulty, game.rounds)
     return update(room)
   }
   if (data.type !== 'action' || role === 'mirror') return error(socket, 'Action unavailable.')
@@ -249,10 +285,11 @@ function play(room: Room, socket: WebSocket, role: Role, data: Request) {
   } else if (action.type !== 'next' && action.type !== 'timeout' && !artist) {
     return error(socket, 'Only the artist can do that.')
   }
-  if (applyAction(game, action)) return update(room)
+  if (applyAction(game, action, Date.now(), role)) return update(room)
   if (action.type === 'guess' && game.phase === 'drawing') {
     for (const [client, player] of room.clients) {
-      if (typeof player === 'number') send(client, { type: 'miss', text: action.text.trim() })
+      if (typeof player === 'number' && player < game.names.length)
+        send(client, { type: 'miss', text: action.text.trim() })
     }
   } else if (action.type !== 'timeout') error(socket, 'That action is unavailable right now.')
 }
@@ -276,7 +313,10 @@ export function createServer() {
   })
   server.on(
     'close',
-    registerCast(app, (code) => rooms.get(code)),
+    registerCast(app, (code) => {
+      const room = rooms.get(code)
+      return room?.public ? undefined : room
+    }),
   )
   app.use(express.static(fileURLToPath(new URL('../dist/', import.meta.url))))
 
@@ -288,6 +328,51 @@ export function createServer() {
     }
     room.clients.clear()
     leaving?.close()
+  }
+
+  function leave(room: Room, socket: WebSocket, role: Role) {
+    if (role === 'tv') return socket.close()
+    const game = room.game
+    if (role === 'mirror' || !game || roster(game).length <= 2)
+      return end(room, 'The other player left the game.', socket)
+
+    if (game.names.length === 2 && role < game.names.length) {
+      const remaining = roster(game)
+      remaining.splice(role, 1)
+      room.game = createGame(remaining, game.difficulty, game.rounds)
+    } else {
+      dropPlayer(game, role)
+    }
+    // The token is the durable identity. Shift both live and sleeping seats,
+    // so the next player assumes host duties even after a reconnect.
+    for (const [token, seat] of room.tokens) {
+      if (seat === role) room.tokens.delete(token)
+      else if (typeof seat === 'number' && seat > role) room.tokens.set(token, seat - 1)
+    }
+    room.clients.delete(socket)
+    for (const [client, seat] of room.clients) {
+      if (typeof seat === 'number' && seat > role) room.clients.set(client, seat - 1)
+    }
+    socket.close()
+    room.lastActive = Date.now()
+    update(room)
+    presence(room)
+  }
+
+  function waitingPublicRoom(name: string) {
+    const problem = validateName(name)
+    if (problem) throw new RangeError(problem)
+    let conflict = ''
+    // Match the oldest compatible host. A started game keeps both seats even
+    // if a phone goes to sleep, and an offline host cannot accept a new player.
+    for (const room of rooms.values()) {
+      if (!room.public || !room.host || room.game) continue
+      if (![...room.clients].some(([socket, role]) => role === 0 && socket.readyState === WebSocket.OPEN))
+        continue
+      conflict = validateNames([room.host.name, name])
+      if (!conflict) return room
+    }
+    throw new RangeError(conflict || 'No public games are open. Try again or create one.')
   }
 
   function connect(socket: WebSocket, data: Request): Room {
@@ -302,6 +387,7 @@ export function createServer() {
       } while (rooms.has(code))
       room = {
         code,
+        public: data.type === 'create' && data.public === true,
         tokens: new Map(),
         clients: new Map(),
         game: null,
@@ -317,18 +403,29 @@ export function createServer() {
       role = room.host ? 0 : 'mirror'
       rooms.set(code, room)
     } else {
-      if (!('code' in data) || typeof data.code !== 'string') throw new RangeError('Enter a room code.')
-      const existing = rooms.get(data.code.trim().toUpperCase())
-      if (!existing) throw new RangeError('Room not found. Check the code and try again.')
-      room = existing
+      if (data.type === 'joinPublic') {
+        room = waitingPublicRoom(data.name)
+      } else {
+        if (!('code' in data) || typeof data.code !== 'string') throw new RangeError('Enter a room code.')
+        const existing = rooms.get(data.code.trim().toUpperCase())
+        const invited = data.type === 'join' && data.invited === true
+        if (!existing || (existing.public && data.type !== 'resume' && !invited))
+          throw new RangeError('Room not found. Check the code and try again.')
+        room = existing
+      }
       if (data.type === 'watch') {
         if (room.clients.size >= 18) throw new RangeError('Too many screens are watching.')
         role = 'tv'
-      } else if (data.type === 'join') {
-        if (!room.host || room.game) throw new RangeError('This room already has two players.')
-        const { name, difficulty, rounds } = room.host
-        room.game = createGame([name, data.name], difficulty, rounds)
-        role = 1
+      } else if (data.type === 'join' || data.type === 'joinPublic') {
+        if (!room.host) throw new RangeError('This is a TV code. Ask a player for an invite.')
+        if (room.game) {
+          role = roster(room.game).length
+          queuePlayer(room.game, data.name)
+        } else {
+          const { name, difficulty, rounds } = room.host
+          room.game = createGame([name, data.name], difficulty, rounds)
+          role = 1
+        }
       } else {
         const previous = room.tokens.get(data.token)
         if (previous === undefined) throw new RangeError('Your seat is no longer available.')
@@ -348,8 +445,8 @@ export function createServer() {
       room.lastActive = Date.now()
     }
     room.clients.set(socket, role)
-    send(socket, { type: 'welcome', code: room.code, role, token })
-    if (data.type === 'join') sync(room)
+    send(socket, { type: 'welcome', code: room.code, role, token, public: room.public || undefined })
+    if (data.type === 'join' || data.type === 'joinPublic') sync(room)
     else snapshot(room, socket, role)
     presence(room)
     return room
@@ -372,11 +469,7 @@ export function createServer() {
         }
         const role = room.clients.get(socket)
         if (role === undefined) return
-        if (data.type === 'leave') {
-          if (role === 'tv') socket.close()
-          else end(room, 'The other player left the game.', socket)
-          return
-        }
+        if (data.type === 'leave') return leave(room, socket, role)
         play(room, socket, role, data)
       } catch (err) {
         error(socket, err instanceof RangeError ? err.message : 'Invalid game message.', !room)
@@ -385,7 +478,13 @@ export function createServer() {
     socket.on('close', () => {
       clearTimeout(handshake)
       pending.delete(socket)
-      if (room?.clients.delete(socket)) presence(room)
+      if (!room) return
+      const role = room.clients.get(socket)
+      // A replaced socket has already been detached from the room.
+      if (role === undefined) return
+      room.clients.delete(socket)
+      if (role !== 'tv') room.lastActive = Date.now()
+      presence(room)
     })
   })
 

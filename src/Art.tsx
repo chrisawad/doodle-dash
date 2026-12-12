@@ -25,9 +25,12 @@ export function Face({ player }: { player: number }) {
       strokeLinecap="round"
       strokeLinejoin="round"
     >
-      {player === 0 ? (
+      {player % 2 === 0 ? (
         <>
-          <path d="M6 31Q3 22 8 15Q13 6 23 7C34 5 44 14 43 26Q42 44 24 43Q10 43 6 31Z" fill="#b59bff" />
+          <path
+            d="M6 31Q3 22 8 15Q13 6 23 7C34 5 44 14 43 26Q42 44 24 43Q10 43 6 31Z"
+            fill={['#b59bff', '#91e5ca', '#ffda48', '#8bc8ff'][player / 2]}
+          />
           <path d="M24 7C17-1 14 5 20 6Q24 8 28 2" fill="none" />
           <path d="M17 23V25M30 23V25" strokeWidth="3.4" />
           <path d="M19.5 31Q24 36 28.5 31" fill="none" />
@@ -36,7 +39,7 @@ export function Face({ player }: { player: number }) {
         <>
           <path
             d="M5 25L7 10Q8 4 12 7L20 13Q25 12 30 13L38 7Q42 4 42 10L44 27C46 48 2 48 5 25Z"
-            fill="#ff94ab"
+            fill={['#ff94ab', '#ffb46e', '#a6df79', '#ebb7ff'][(player - 1) / 2]}
           />
           <path d="M17 24V25M32 24V25" strokeWidth="3.4" />
           <path d="M20 30Q22 34 24.5 30Q27 34 29 30" fill="none" strokeWidth="2.2" />

@@ -1,5 +1,5 @@
-// A standalone Google Cast Web Receiver. It needs no API, room credentials,
-// WebSocket or video server. Only the sender can advance a turn.
+// A standalone Google Cast Web Receiver. Only the sender can advance a turn.
+// Invite images are generated on the sender. No QR service sees room codes.
 (() => {
   const namespace = 'urn:x-cast:com.doodledash.display'
   const byId = (id) => document.getElementById(id)
@@ -7,6 +7,8 @@
   const board = canvas.getContext('2d')
   const prompt = byId('prompt')
   const score = document.querySelector('dl')
+  const invitation = byId('invite')
+  const image = byId('qr')
   let drawing = false
   let deadline = 0
   let strokes = []
@@ -85,9 +87,38 @@
   }
   setInterval(tick, 200)
 
-  function publish({ game, strokes: snapshot, now }) {
+  function validImage(data) {
+    if (typeof data !== 'string' || data.length < 54 || data.length > 256000 || (data.length - 22) % 4 !== 0 ||
+      !/^data:image\/png;base64,iVBORw0KGgoAAAANSUhEUg[A-Za-z0-9+/]+={0,2}$/.test(data)) return false
+    // Check the PNG header before allowing the browser to decode the image.
+    const header = atob(data.slice(22, 54))
+    if (header.length < 24) return false
+    const bytes = new DataView(Uint8Array.from(header, (c) => c.charCodeAt(0)).buffer)
+    const width = bytes.getUint32(16)
+    return width >= 64 && width <= 2048 && width === bytes.getUint32(20)
+  }
+
+  function showInvite(code, qr, waiting) {
+    if (typeof code !== 'string' || !/^[A-Z2-9]{5}$/.test(code) || !validImage(qr)) {
+      invitation.hidden = true
+      image.removeAttribute('src')
+      byId('code').textContent = ''
+      return
+    }
+    if (image.getAttribute('src') !== qr) image.src = qr
+    byId('code').textContent = code
+    invitation.classList.toggle('waiting', waiting)
+    invitation.hidden = false
+  }
+  image.onerror = () => showInvite()
+
+  function publish({ game, strokes: snapshot, now, invite, qr }) {
     if (!Array.isArray(snapshot) || snapshot.length > 3000 || !snapshot.every(validStroke)) return
-    if (game && (!Array.isArray(game.names) || !Array.isArray(game.scores) || !Array.isArray(game.earned))) return
+    if (game && (!Array.isArray(game.names) || game.names.length < 2 || game.names.length > 8 ||
+      !game.names.every((name) => typeof name === 'string') ||
+      ![game.scores, game.earned].every((values) => Array.isArray(values) &&
+        values.length === game.names.length && values.every(Number.isSafeInteger)))) return
+    showInvite(invite, qr, !game)
     const phase = game && game.phase
     const result = phase === 'result'
     const finished = phase === 'finished'
@@ -102,22 +133,33 @@
     deadline = performance.now() + (drawing ? Math.min(60000, game.deadline - (now || Date.now())) : 0)
     tick()
     byId('answer').textContent = result ? game.word : ''
-    byId('round').textContent = game ? 'Round ' + (Math.floor(game.turn / 2) + 1) + ' of ' + game.rounds : ''
+    score.textContent = ''
     if (!game) {
+      byId('round').textContent = ''
+      byId('status').textContent = ''
       prompt.textContent = 'Waiting for the players…'
       return
     }
     const { names, scores } = game
-    const artist = game.turn % 2
-    const winner = scores[0] === scores[1] ? 'It’s a tie!' : names[scores[0] > scores[1] ? 0 : 1] + ' wins!'
+    const artist = game.turn % names.length
+    byId('round').textContent = 'Round ' + (Math.floor(game.turn / names.length) + 1) + ' of ' + game.rounds
+    const order = names.map((_, i) => i).sort((a, b) => scores[b] - scores[a])
+    const winner = scores[order[0]] === scores[order[1]] ? 'It’s a tie!' : names[order[0]] + ' wins!'
     prompt.textContent = finished ? winner : names[artist] + ' is picking a word…'
     byId('status').textContent = finished ? 'Final scores' : result ? (game.correct ? 'Guessed it!' : 'Time’s up!')
       : drawing ? 'Guess the word!' : 'Get ready!'
-    for (let i = 0; i < 2; i++) {
+    score.classList.toggle('compact', names.length > 3)
+    for (const i of order) {
       const role = i === artist ? 'Draw' : 'Guess'
       const prefix = finished ? '' : (result ? '+' + game.earned[i] : role) + ' · '
-      score.children[i].querySelector('dt').textContent = names[i]
-      score.children[i].querySelector('dd').textContent = prefix + scores[i] + ' pts'
+      const row = document.createElement('div')
+      row.className = !finished && i === artist ? 'card artist' : 'card'
+      const label = document.createElement('dt')
+      const points = document.createElement('dd')
+      label.textContent = names[i]
+      points.textContent = prefix + scores[i] + ' pts'
+      row.append(label, points)
+      score.append(row)
     }
   }
 
@@ -127,7 +169,7 @@
     return
   }
   const context = framework.CastReceiverContext.getInstance()
-  let buffer = ''
+  let buffer = null
   let sender = null
   context.addCustomMessageListener(namespace, ({ data, senderId }) => {
     if (!data || (sender && senderId !== sender)) return
@@ -149,28 +191,33 @@
       })
       return
     }
-    if (data.type === 'hello' || data.type === 'publish') sender = senderId
     if (data.type === 'part') {
       if (typeof data.data !== 'string') return
-      if (data.start) buffer = ''
-      buffer += data.data
-      if (buffer.length > 4_000_000) buffer = ''
+      if (data.start) buffer = { senderId, text: '' }
+      if (!buffer || senderId !== buffer.senderId) return
+      buffer.text += data.data
+      if (buffer.text.length > 4_000_000) {
+        buffer = null
+        return
+      }
       if (!data.end) return
       try {
-        data = JSON.parse(buffer)
+        data = JSON.parse(buffer.text)
       } catch {
         return
       } finally {
-        buffer = ''
+        buffer = null
       }
     }
+    if (data && (data.type === 'hello' || data.type === 'publish')) sender = senderId
     if (data && data.type === 'publish') publish(data)
     else if (data && data.type === 'ink') applyInk(data.ink)
   })
   context.addEventListener(framework.system.EventType.SENDER_DISCONNECTED, ({ senderId }) => {
+    if (buffer && buffer.senderId === senderId) buffer = null
     if (senderId === sender) {
       sender = null
-      buffer = ''
+      buffer = null
       publish({ game: null, strokes: [] })
     }
     if (context.getSenders().length === 0) context.stop()

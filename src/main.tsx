@@ -1,33 +1,51 @@
 import { useState, useEffect, useRef, useSyncExternalStore } from 'react'
 import { createRoot } from 'react-dom/client'
-import { Cast, CircleHelp, Download, LogOut, Volume2, VolumeX, X, Maximize2, Minimize2 } from 'lucide-react'
+import {
+  Cast,
+  CircleHelp,
+  Download,
+  LogOut,
+  Volume2,
+  VolumeX,
+  X,
+  Maximize2,
+  Minimize2,
+  QrCode,
+} from 'lucide-react'
 import { Brand, Doodles } from './Art.tsx'
 import { Match } from './Match.tsx'
 import { Setup, Waiting } from './Setup.tsx'
 import { Help, Install, Modal, TV } from './Panels.tsx'
-import { useSession, restore, leave, clearError } from './session.ts'
+import { useSession, restore, leave, clearError, retryRoom } from './session.ts'
+import { Invite, TvInvite, CastInvite } from './Invite.tsx'
 import { castActive, onCast } from './cast.ts'
 import { registerInstall, isInstalled, promptInstall } from './install.ts'
 import { enableAudio, soundOn, toggleAudio } from './sound.ts'
 import './style.css'
+import './invites.css'
 
 const query = new URLSearchParams(location.search)
 restore(query)
 
-type Overlay = 'help' | 'tv' | 'exit' | 'install' | null
+type Overlay = 'help' | 'tv' | 'exit' | 'install' | 'invite' | null
 type Mode = 'local' | 'create' | 'join' | 'watch'
 function App() {
-  const { game, seat, viewers, status, tvStatus, error, players } = useSession()
+  const { game, seat, viewers, status, tvStatus, error, players, code, invite } = useSession()
   const [mode, select] = useState<Mode>(query.has('tv') ? 'watch' : query.has('join') ? 'join' : 'local')
   const [overlay, show] = useState<Overlay>(null)
   const [sound, setSound] = useState(soundOn)
   const [installed, setInstalled] = useState(isInstalled)
   const [full, setFull] = useState(false)
   const heading = useRef<HTMLHeadingElement>(null)
-  const active = useSyncExternalStore(onCast, castActive) || !!viewers
+  const casting = useSyncExternalStore(onCast, castActive)
+  const active = casting || !!viewers
   const watching = seat === 'tv'
   const inGame = !!game || seat !== null || status === 'reconnecting'
-  const drawing = game?.phase === 'drawing'
+  const reconnecting = status === 'reconnecting'
+  const drawing = game?.phase === 'drawing' && !reconnecting
+  const invitation = watching ? invite : typeof seat === 'number' ? code : ''
+  const missing = game?.names.filter((_, i) => players[i] === false) ?? []
+  const group = game && game.names.length + (game.queue?.length ?? 0) > 2
   const back = () => {
     leave()
     select('local')
@@ -53,13 +71,13 @@ function App() {
       onKeyDownCapture={enableAudio}
     >
       <Doodles />
-      <header className="utility">
+      <header className={'utility' + (invitation ? ' with-qr' : '')}>
         {inGame ? (
           <button
             type="button"
             className="top-btn"
             aria-label={watching ? 'Leave TV' : 'Leave game'}
-            onClick={() => (watching || !game || game.phase === 'finished' ? back() : show('exit'))}
+            onClick={() => (watching || !game || game.phase === 'finished' || group ? back() : show('exit'))}
           >
             <LogOut />
             <span>Leave</span>
@@ -74,6 +92,17 @@ function App() {
           >
             <Cast />
             <span>{active ? 'TV connected' : 'Cast to TV'}</span>
+          </button>
+        )}
+        {invitation && (
+          <button
+            type="button"
+            className="top-btn qr-button"
+            onClick={() => show('invite')}
+            aria-label="Show QR code"
+          >
+            <QrCode />
+            <span>QR</span>
           </button>
         )}
         <div className="tools">
@@ -106,19 +135,23 @@ function App() {
           )}
         </div>
       </header>
-      <main>
+      <main className={overlay === 'invite' && invitation ? 'sharing-invite' : undefined}>
         <h1 ref={heading} tabIndex={-1}>
           <Brand />
           <span className="sr">{game ? ' ' + game.phase : ''}</span>
         </h1>
-        {status === 'reconnecting' && (
-          <p className="notice" role="status">
-            Reconnecting to your room…
-          </p>
+        {reconnecting && (
+          <section className="panel center">
+            <h2 role="status">Reconnecting to your room…</h2>
+            <p>Keep this screen open. We’ll reconnect automatically when the host is online.</p>
+            <button className="btn primary" onClick={retryRoom}>
+              Retry now
+            </button>
+          </section>
         )}
-        {game && typeof seat === 'number' && status === 'connected' && !players[1 - seat] && (
+        {game && typeof seat === 'number' && status === 'connected' && missing.length > 0 && (
           <p className="notice" role="status">
-            {game.names[1 - seat]} lost connection.
+            Waiting for {missing.join(', ')} to reconnect…
           </p>
         )}
         {tvStatus === 'reconnecting' && (
@@ -134,7 +167,7 @@ function App() {
             </button>
           </p>
         )}
-        {game ? (
+        {reconnecting ? null : game ? (
           <Match game={game} exit={back} />
         ) : watching ? (
           <section className="panel center">
@@ -144,16 +177,16 @@ function App() {
         ) : seat === 0 ? (
           <Waiting />
         ) : (
-          status !== 'reconnecting' && (
-            <Setup
-              mode={mode}
-              onMode={(next) => {
-                if (next === 'local' || next === 'create') history.replaceState({}, '', location.pathname)
-                select(next)
-              }}
-            />
-          )
+          <Setup
+            mode={mode}
+            onMode={(next) => {
+              if (next === 'local' || next === 'create') history.replaceState({}, '', location.pathname)
+              select(next)
+            }}
+          />
         )}
+        {watching && !drawing && <TvInvite />}
+        {casting && typeof seat === 'number' && <CastInvite code={code} />}
         {!installed && !inGame && (
           <button
             type="button"
@@ -167,6 +200,7 @@ function App() {
           </button>
         )}
       </main>
+      {overlay === 'invite' && invitation && <Invite code={invitation} close={close} />}
       {overlay === 'tv' && (
         <TV
           close={close}

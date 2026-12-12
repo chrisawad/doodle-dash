@@ -5,13 +5,16 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
-import { createCanvas, GlobalFonts } from '@napi-rs/canvas'
+import { createCanvas, GlobalFonts, loadImage, type Image } from '@napi-rs/canvas'
 import type { Express } from 'express'
+import { QRCodeSVG } from 'qrcode.react'
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
 import { publicGame, TURN_SECONDS, type Game } from '../src/game.ts'
 import { paintStroke } from '../src/paint.ts'
 import type { Stroke } from '../src/protocol.ts'
 
-type Room = { game: Game | null; strokes: Stroke[] }
+type Room = { game: Game | null; strokes: Stroke[]; invite?: string }
 type Lookup = (code: string) => Room | undefined
 
 const ink = '#202031'
@@ -23,9 +26,11 @@ GlobalFonts.registerFromPath(fileURLToPath(font), 'Fredoka')
 
 // The default Cast receiver plays media. Render only the TV-safe snapshot into
 // that media, sharing the phone's path renderer so strokes line up exactly.
-function tvRenderer() {
+function tvRenderer(origin: string) {
   const canvas = createCanvas(1280, 720)
   const ctx = canvas.getContext('2d')
+  let code: string | undefined
+  let qr: Image | undefined
   ctx.textAlign = 'center'
   ctx.textBaseline = 'middle'
   ctx.lineJoin = 'round'
@@ -34,7 +39,7 @@ function tvRenderer() {
     ctx.font = `bold ${size}px Fredoka, sans-serif`
     const length = ctx.measureText(value).width
     if (length > width) {
-      const fit = Math.max(26, Math.floor((size * width) / length))
+      const fit = Math.max(16, Math.floor((size * width) / length))
       ctx.font = `bold ${fit}px Fredoka, sans-serif`
     }
     ctx.fillStyle = color
@@ -79,12 +84,21 @@ function tvRenderer() {
       for (let x = 12; x < 1280; x += 30) ctx.fillRect(x, y, 3, 3)
     }
     if (!game) {
-      brand(640, 300, 126)
-      text('Waiting for the players…', 640, 436, 48, 1100)
+      if (qr && code) {
+        brand(399, 285, 102)
+        text('Waiting for the players…', 399, 424, 45, 670)
+        panel(776, 116, 421, 485, white)
+        ctx.drawImage(qr, 795, 134, 382, 382)
+        text('Scan to join · ' + code, 986, 550, 32, 385)
+      } else {
+        brand(640, 300, 126)
+        text('Waiting for the players…', 640, 436, 48, 1100)
+      }
       return
     }
     const { names, scores, turn, phase, correct } = game
-    const artist = turn % 2
+    const artist = turn % names.length
+    const order = names.map((_, i) => i).sort((a, b) => scores[b] - scores[a])
     const active = phase === 'drawing'
     const finished = phase === 'finished'
     const result = phase === 'result'
@@ -98,33 +112,56 @@ function tvRenderer() {
       for (const stroke of strokes) paintStroke(ctx, stroke)
       ctx.restore()
     } else {
-      const winner = scores[0] === scores[1] ? 'It’s a tie!' : names[scores[1] > scores[0] ? 1 : 0] + ' wins!'
+      const winner = scores[order[0]] === scores[order[1]] ? 'It’s a tie!' : names[order[0]] + ' wins!'
       text(finished ? 'Final scores' : 'Up next', 468, 254, 40, 740)
       text(finished ? winner : names[artist], 468, 350, 90, 730)
       text(finished ? 'Thanks for playing!' : 'Choosing a secret word…', 468, 462, 48, 740)
     }
 
-    brand(1070, 78, 48)
-    text(`Round ${Math.floor(turn / 2) + 1} of ${game.rounds}`, 1070, 155, 39, 300)
-    text(game.difficulty.toUpperCase(), 1070, 197, 24, 280)
-    panel(918, 238, 304, 150, active && seconds <= 10 ? '#ff9388' : gold)
+    brand(1070, 63, 47)
+    const round = Math.floor(turn / names.length) + 1
+    text(`Round ${round} of ${game.rounds} · ${game.difficulty}`, 1070, 117, 28, 302)
+    panel(918, 149, 304, 96, active && seconds <= 10 ? '#ff9388' : gold)
     if (result) {
-      text(correct ? 'Guessed it!' : 'Time’s up!', 1070, 280, 36, 266)
-      text(game.word, 1070, 340, 46, 274)
-    } else if (finished) {
-      text('Game over', 1070, 313, 48, 272)
+      text(correct ? 'Guessed it!' : 'Time’s up!', 1070, 175, 30, 266)
+      text(game.word, 1070, 216, 37, 274)
+    } else if (active) {
+      text('Guess the word!', 1070, 170, 26, 272)
+      text(`${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`, 1070, 212, 54, 264)
     } else {
-      text(active ? 'Guess the word!' : 'Get ready!', 1070, 280, 33, 272)
-      text(`${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`, 1070, 341, 70, 264)
+      text(finished ? 'Game over' : 'Get ready!', 1070, 197, 43, 272)
     }
 
-    for (let i = 0; i < 2; i++) {
-      const y = 422 + i * 136
-      panel(918, y, 304, 114, i ? '#96edcf' : lavender)
-      text(names[i], 1070, y + 33, 37, 270)
+    const height = qr ? 207 : 402
+    const compact = names.length > 3
+    const row = compact ? (height - 10) / names.length : (height + 14) / names.length
+    if (compact) panel(918, 265, 304, height, white)
+    order.forEach((i, rank) => {
+      const y = 265 + rank * row
       const role = i === artist ? 'Draw' : 'Guess'
-      const status = result ? `+${game.earned[i]}` : role
-      text(finished ? `${scores[i]} pts` : `${status}   ·   ${scores[i]} pts`, 1070, y + 79, 30, 270)
+      const prefix = finished ? '' : (result ? '+' + game.earned[i] : role) + ' · '
+      if (compact) {
+        const center = y + 5 + row / 2
+        const size = Math.min(28, row * 0.83)
+        if (!finished && i === artist) {
+          ctx.fillStyle = lavender
+          ctx.fillRect(925, y + 6, 290, row - 2)
+        }
+        text(names[i], 1000, center, size, 139)
+        text(prefix + scores[i], 1144, center, size, 134)
+      } else {
+        const h = row - 14
+        panel(918, y, 304, h, !finished && i === artist ? lavender : '#96edcf')
+        text(names[i], 1070, y + h * 0.3, Math.min(42, h * 0.46), 270)
+        text(prefix + scores[i] + ' pts', 1070, y + h * 0.73, Math.min(32, h * 0.38), 270)
+      }
+    })
+    if (qr && code) {
+      panel(918, 492, 304, 180, white)
+      ctx.drawImage(qr, 927, 498, 168, 168)
+      text('Scan to', 1152, 545, 26, 109)
+      text('join', 1152, 574, 26, 109)
+      text(code, 1152, 619, 29, 109)
     }
   }
 
@@ -133,12 +170,23 @@ function tvRenderer() {
   let previous = ''
   let lastStroke: Stroke | undefined
   let frame: Buffer | undefined
-  return async ({ game, strokes }: Room) => {
+  return async ({ game, strokes, invite }: Room) => {
+    const next = invite && /^[A-Z2-9]{5}$/.test(invite) ? invite : undefined
+    if (code !== next) {
+      // Cache the locally generated QR across strokes and timer ticks.
+      code = next
+      qr = undefined
+      if (code) {
+        const value = new URL('/?join=' + code + '&invite=1', origin).href
+        const svg = createElement(QRCodeSVG, { value, size: 512, marginSize: 4, level: 'M' })
+        qr = await loadImage(Buffer.from(renderToStaticMarkup(svg)))
+      }
+    }
     const state = game && publicGame(game, 'tv')
     const seconds =
       state?.phase === 'drawing' ? Math.max(0, Math.ceil((state.deadline - Date.now()) / 1000)) : TURN_SECONDS
     const last = strokes.at(-1)
-    const key = JSON.stringify([state, seconds, strokes.length, last?.points.length])
+    const key = JSON.stringify([state, code, seconds, strokes.length, last?.points.length])
     if (frame && key === previous && last === lastStroke) return frame
     draw(state, strokes, seconds)
     previous = key
@@ -153,8 +201,8 @@ const keyInterval = 4
 const maxStreams = 4
 const idleMs = 30_000
 
-function startStream(room: Room, alive: () => boolean, remove: () => void) {
-  const render = tvRenderer()
+function startStream(room: Room, origin: string, alive: () => boolean, remove: () => void) {
+  const render = tvRenderer(origin)
   const token = randomBytes(24).toString('hex')
   const dir = mkdtempSync(join(tmpdir(), 'doodle-dash-'))
   // Each independently decodable TS segment is 2/3 of a second. File renames
@@ -292,6 +340,7 @@ export function registerCast(app: Express, getRoom: Lookup) {
           return res.status(503).json({ error: 'All TV streams are busy. Try again soon.' })
         stream = startStream(
           room,
+          new URL(req.get('origin') || req.protocol + '://' + req.get('host')).origin,
           () => getRoom(code) === room,
           () => streams.delete(code),
         )

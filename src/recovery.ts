@@ -1,0 +1,122 @@
+import type { Game } from './game.ts'
+import type { Join, Stroke } from './protocol.ts'
+
+type Seat = Extract<Join, { type: 'resume' }>
+type Local = { game: Game; strokes: Stroke[] }
+type Backup = { updated: number; local?: Local; seat?: Seat; host?: unknown }
+const key = 'doodle-dash-recovery:' + location.pathname
+const lifetime = 2 * 60 * 60 * 1000
+let release: (() => void) | undefined
+let owner = false
+let backup: Backup | undefined
+const volatile = new Map<string, string>()
+
+// Keep the per-tab record even if the browser blocks persistent storage.
+export function remember(key: string, value: unknown) {
+  const text = value ? JSON.stringify(value) : null
+  try {
+    if (text) sessionStorage.setItem(key, text)
+    else sessionStorage.removeItem(key)
+    volatile.delete(key)
+  } catch {
+    // The host still needs its deck if a suspended connection is rebuilt
+    // while the tab is alive but the browser blocks storage.
+    if (text) volatile.set(key, text)
+    else volatile.delete(key)
+  }
+}
+export function read<T>(key: string): T | null {
+  try {
+    return JSON.parse(volatile.get(key) || sessionStorage.getItem(key) || 'null')
+  } catch {
+    return null
+  }
+}
+
+// Only one tab writes the cold-start copy. Opening the game in a second tab
+// must not steal a live seat or put a private prompt on a second screen.
+function acquire(start: (acquired: boolean) => void) {
+  if (!navigator.locks) return start(true)
+  void navigator.locks
+    .request(key, { ifAvailable: true }, (lock) => {
+      if (!lock) return start(false)
+      return new Promise<void>((resolve) => {
+        release = resolve
+        start(true)
+      })
+    })
+    .catch(() => start(false))
+}
+function write() {
+  if (!owner || !backup) return
+  try {
+    localStorage.setItem(key, JSON.stringify(backup))
+  } catch {
+    // A full quota shouldn't interrupt the match.
+  }
+}
+export function checkpoint(data: Omit<Backup, 'updated'>) {
+  const first = !backup
+  backup = { ...data, updated: Date.now() }
+  if (first && !owner) {
+    acquire((acquired) => {
+      if (!acquired) return
+      owner = true
+      if (backup) write()
+      else forget()
+    })
+  } else write()
+}
+export function refreshBackup() {
+  if (backup) {
+    backup.updated = Date.now()
+    write()
+  }
+}
+export function forget() {
+  if (owner) {
+    try {
+      localStorage.removeItem(key)
+    } catch {
+      // Storage disabled.
+    }
+  }
+  owner = false
+  backup = undefined
+  release?.()
+  release = undefined
+}
+
+export function recover(invite: string | null, resume: (saved: Backup) => void) {
+  const local = read<Local>('dd-local')
+  const seat = read<Seat>('dd-seat')
+  let saved: Backup | null
+  if (seat?.type === 'resume' && typeof seat.token === 'string') {
+    saved = { seat, updated: Date.now(), host: read('doodle-dash-v1-' + seat.code) }
+  } else if (local?.game) {
+    saved = { local, updated: Date.now() }
+  } else {
+    try {
+      saved = JSON.parse(localStorage.getItem(key) || 'null')
+    } catch {
+      return false
+    }
+  }
+  if (!saved || (!saved.seat && !saved.local?.game)) return false
+  if (invite !== null && invite !== saved.seat?.code) return false
+  acquire((acquired) => {
+    if (!acquired) {
+      // Session storage can be cloned by Duplicate Tab. Do not resume its
+      // seat or let the duplicate open the same TV connection later.
+      if (seat) remember('doodle-dash-v1-' + seat.code, null)
+      for (const name of ['dd-local', 'dd-seat', 'dd-screen']) remember(name, null)
+      return
+    }
+    owner = true
+    if (!saved || !Number.isFinite(saved.updated) || Date.now() - saved.updated > lifetime) return forget()
+    backup = saved
+    if (saved.seat && saved.host) remember('doodle-dash-v1-' + saved.seat.code, saved.host)
+    resume(saved)
+  })
+  return true
+}

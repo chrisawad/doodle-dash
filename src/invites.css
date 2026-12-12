@@ -1,0 +1,117 @@
+/* A nearby player scanning the phone must not see a prompt behind the dialog. */
+.sharing-invite :is(.secret, .choices) {
+  visibility: hidden;
+}
+.invite-card {
+  display: grid;
+  justify-items: center;
+  gap: 10px;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+.invite-card > svg {
+  width: min(100%, 300px, 47dvh);
+  height: auto;
+}
+.invite-card .room-code {
+  font-size: 1.9rem;
+  margin: 0;
+}
+.invite-card p {
+  font-weight: 750;
+}
+.utility .qr-button {
+  background: var(--yellow);
+}
+.tv-invite {
+  display: none;
+}
+@media (min-width: 900px) and (min-aspect-ratio: 5/4) {
+  .tv-invite {
+    display: grid;
+    justify-items: center;
+    padding: 5px 5px 10px;
+    background: white;
+    border: 3px solid var(--ink);
+    border-radius: 18px;
+    box-shadow: 3px 4px var(--ink);
+    font-size: clamp(0.88rem, 1.8dvh, 1.3rem);
+    text-align: center;
+    justify-self: center;
+    width: min(19vw, 27dvh);
+  }
+  .tv-invite svg {
+    width: 100%;
+    height: auto;
+  }
+  main > .tv-invite {
+    position: absolute;
+    left: calc(50% + 285px);
+    top: 50%;
+    transform: translateY(-50%);
+    width: min(calc(50vw - 300px), 27dvh);
+  }
+  .tv-board .tv-invite {
+    grid-column: 2;
+    grid-row: 4;
+    width: min(100%, 23dvh);
+  }
+  .tv-board:has(.tv-invite) {
+    grid-template-rows: 1.4fr auto auto 1.8fr;
+    row-gap: min(1.25dvh, 12px);
+  }
+  .tv-board:has(.tv-invite) .ink-board {
+    grid-row: 1 / 5;
+  }
+  .tv-board:has(.tv-invite) .scores {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .tv-board:has(.tv-invite) .scores li {
+    font-size: clamp(0.94rem, 2.1dvh, 1.4rem);
+  }
+  .tv-board:has(.tv-invite) .big {
+    display: none;
+  }
+}
+@media (max-width: 745px) {
+  .drawing .with-qr + main > h1 {
+    max-width: calc(100% - 310px);
+    left: calc(50% + 35px);
+    top: max(25px, calc(env(safe-area-inset-top) + 8px));
+  }
+}
+@media (max-width: 399px) {
+  .drawing .with-qr + main > h1 {
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+  }
+}
+@media (max-width: 840px), (max-height: 540px) {
+  .utility.with-qr {
+    gap: 7px;
+  }
+  .utility.with-qr .tools {
+    gap: 7px;
+  }
+  .utility.with-qr .top-btn {
+    padding: 0;
+  }
+  .utility.with-qr .top-btn span {
+    display: none;
+  }
+  .utility.with-qr .qr-button {
+    min-width: 62px;
+  }
+  .utility.with-qr .qr-button span {
+    display: inline;
+  }
+}
+@media (max-width: 355px) {
+  .utility.with-qr .qr-button {
+    min-width: 45px;
+  }
+  .utility.with-qr .qr-button span {
+    display: none;
+  }
+}
