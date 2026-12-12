@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="referrer" content="no-referrer">
+    <meta http-equiv="Content-Security-Policy" content="script-src 'self' https://www.gstatic.com/cast/; object-src 'none'; base-uri 'none'">
+    <title>Doodle Dash TV</title>
+    <style>
+      :root {
+        --ink: #202031;
+        color: var(--ink);
+        font: 800 clamp(1rem, .4rem + 2.7vmin, 2.5rem)/1.2 system-ui, sans-serif;
+        text-align: center;
+        overflow-wrap: anywhere;
+        background-color: #fff9eb;
+        background-image: linear-gradient(#d9bb803b 1px, transparent 1px),
+          linear-gradient(90deg, #d9bb803b 1px, transparent 1px);
+        background-size: 3vmin 3vmin;
+      }
+      body {
+        display: grid;
+        min-height: 100vh;
+        min-height: 100dvh;
+        margin: 0;
+        place-items: center;
+      }
+      main {
+        display: grid;
+        grid-template-columns: minmax(0, 2.65fr) minmax(0, 1fr);
+        gap: 4vmin;
+        align-items: center;
+        width: min(91vw, 156vh);
+        width: min(91dvw, 156dvh);
+        margin-block: 4vmin;
+      }
+      section, .card {
+        border: .5vmin solid var(--ink);
+        border-radius: 2.8vmin;
+        box-shadow: .35vmin .72vmin var(--ink);
+        background: white;
+      }
+      section { display: grid; place-items: center; aspect-ratio: 4 / 3; overflow: hidden }
+      canvas { width: 100%; height: auto }
+      #prompt { padding: 1em; font-size: 1.6rem; text-wrap: balance }
+      h1, p, dl, dd { margin: 0 }
+      img { display: block; width: 100%; height: auto }
+      .card, #round { margin-block-start: 2.8vmin }
+      .card { padding: 1.8vmin; background: #ffda48 }
+      .card:first-child { background: #c5adff }
+      .card:last-child { background: #91e5ca }
+      dd { margin-block-start: .24em; font-size: .9rem }
+      #clock { font-size: 2.25rem; font-variant-numeric: tabular-nums }
+      #answer { font-size: 1.25rem }
+      #turn.urgent { background: #ff92a9 }
+      @media (max-aspect-ratio: 6/5) {
+        main { grid-template-columns: minmax(0, 1fr) }
+        h1 { max-width: 55%; margin-inline: auto }
+        dl:not([hidden]) { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2vmin }
+      }
+    </style>
+    <script defer src="https://www.gstatic.com/cast/sdk/libs/caf_receiver/v3/cast_receiver_framework.js"></script>
+    <script defer src="./receiver.js"></script>
+  </head>
+  <body>
+    <main>
+      <section aria-label="Drawing">
+        <canvas hidden width="1000" height="750" role="img" aria-label="Live drawing"></canvas>
+        <p id="prompt" role="status">Waiting for the players…</p>
+      </section>
+      <aside>
+        <h1><img src="./wordmark.svg" width="624" height="140" alt="Doodle Dash"></h1>
+        <p id="round"></p>
+        <div class="card" id="turn" hidden>
+          <p id="status"></p>
+          <p id="clock" role="timer"></p>
+          <p id="answer" role="status"></p>
+        </div>
+        <dl aria-label="Scoreboard" hidden>
+          <div class="card"><dt></dt><dd></dd></div>
+          <div class="card"><dt></dt><dd></dd></div>
+        </dl>
+      </aside>
+    </main>
+  </body>
+</html>

@@ -1,0 +1,95 @@
+# Doodle Dash
+
+An installable drawing and guessing game for two people. The GitHub Pages build connects browsers directly using WebRTC. A separate Node version is included for groups who prefer a central room service or want to stream video to Google's default Chromecast receiver.
+
+## Play
+
+- **Pass & play** uses one phone. Enter both names and hand it to the named artist. The word hides automatically after the artist picks it. **Show word** toggles a private reminder on the phone.
+- **Two phones** lets a host choose the game settings and create a room. The other player scans the QR code, follows the invite link, or selects **Two phones → Join with a code** and enters their own name and the five-character code.
+- In **either mode**, the artist taps **Guessed it!** for a correct spoken answer. That immediately ends the turn. There is no microphone or voice recording. A second phone can also submit a typed answer, which the game checks automatically.
+- Pick easy, medium or hard, then 1–10 rounds. The default is three. Each player draws once per round at the same difficulty. Every turn offers three fresh prompts. Choosing one starts the 60-second clock.
+- A correct guess earns the guesser 100 plus the whole seconds still displayed. The artist earns 50. A guess with 23 seconds left earns 123 and 50 respectively. This rewards quick guesses while giving the artist a reason to make the drawing clear. A timeout earns neither player any points.
+- Draw with a finger, mouse or pen. With a keyboard, focus the canvas and press Space to lower or lift the pen. Move with the arrow keys and hold Shift for larger steps. Use the toolbar arrow keys to pick a color or tool.
+
+## GitHub Pages
+
+This site is built by the workflow in `.github/workflows/pages.yml`. In the repository’s **Settings → Pages**, select **GitHub Actions** as the publishing source. A push to `main` or a manual run of **Deploy Doodle Dash to GitHub Pages** installs pinned dependencies, tests the game, builds the PWA, verifies the production files in Chromium and deploys only `dist/`. The workflow obtains the path from GitHub Pages, so invite links, the service worker and the manifest stay within the project site.
+
+For a local check of the published layout, use Node.js 24 and npm on Linux or macOS.
+
+```sh
+npm ci
+npx playwright install chromium
+npm run build:pages
+npm run test:pages
+```
+
+The default test path is `/doodle-dash/`. Use the same `VITE_BASE_PATH` for the build and tests if testing another path. To play that build locally, run `VITE_BASE_PATH=/doodle-dash/ npx vite preview` and open the URL it prints with that path.
+
+The Pages tests use a local signaling fixture and Chromium’s WebRTC data channels. In a managed browser that blocks WebRTC, use `SIMULATE_RTC=1 npm test` and `SIMULATE_RTC=1 npm run test:pages` to check the game with simulated data channels. GitHub Actions uses the browser’s native channels. The receiver test simulates the Cast SDK. Neither test makes a connection to a public room or a physical TV.
+
+### Live rooms on Pages
+
+The host phone keeps the game state and timer. PeerJS Cloud introduces the browsers, which exchange moves over an encrypted WebRTC data channel. No GitHub credentials are required to play. Keep the host tab open and active. Avoid sharing the short room code publicly. Network addresses and connection metadata are visible to the signaling infrastructure and peers. Restrictive networks can prevent a direct connection. Pass & play still works offline.
+
+### Chromecast on Pages
+
+The browser TV view works without additional configuration. Open the TV view on desktop Chrome and cast the TV tab to your Chromecast. The artist can keep drawing on their phone.
+
+To launch the TV view directly from a phone, register a **Custom Web Receiver** with Google Cast using the public site's `receiver.html` URL, including the repository subpath. Set **Settings → Secrets and variables → Actions → Variables → CAST_APP_ID** to its public receiver app ID, then rerun the Pages workflow. Follow Google's receiver testing and publishing process for the intended devices. The sender sends the public board, timer and scores directly to the receiver. The default Pages build leaves this option off until a receiver is registered. GitHub Actions is only used for testing and deployment.
+
+## Run the alternative Node server locally
+
+Use Node.js 24 and npm. Install FFmpeg with the libx264 encoder for Chromecast video. The rest of the game, including the browser TV view, runs without FFmpeg.
+
+```sh
+npm ci
+npm run build
+npm start
+```
+
+Open http://localhost:3000 on the computer running the server. For two phones on the same trusted Wi-Fi, open the computer’s LAN address on both, for example http://192.168.1.15:3000. Use the LAN address on the host phone before creating the room so its QR code points to the right place. Regular HTTP on the LAN is suitable for local gameplay. Use HTTPS for installation and the Cast SDK.
+
+For frontend development, keep the server running on 3000 and use `npm run dev` in another terminal. Vite proxies the game and video requests. The production build includes the service worker.
+
+## Install
+
+Open the HTTPS site in a full browser and choose **Install app**. On iOS, use Safari’s Share menu and select **Add to Home Screen**. After a successful first load, pass-and-play works offline. The live room, TV and casting features require a network.
+
+## TV options with the Node server
+
+**Chromecast** works in a compatible Chrome browser on Android or desktop on the same Wi-Fi as the receiver. From the game, select **Cast to TV → Choose Chromecast** and select a TV. The app uses Google's Web Sender SDK and Default Media Receiver to play an on-demand 720p H.264 HLS feed. Expect a few seconds of video buffering. The TV must be able to fetch the stream over HTTPS without a browser sign-in page. The receiver sees a temporary unguessable media URL. Only the artist can see the secret before the result.
+
+**Browser TV view** updates directly over WebSocket. Open **Cast to TV** on the artist's device and use the TV link on another screen. Alternatively, open **Cast to TV → Watch on TV** on the second screen and enter the displayed TV code. Use the full-screen control on the viewing screen. To cast, open the TV view in desktop Chrome and cast just that tab using Chrome's Cast menu. Casting the artist's tab would expose the prompts.
+
+## Host the Node version on HTTPS
+
+Use one long-lived server or container with a trusted HTTPS domain. The app serves the UI and its own backend on the same port. The central WebSocket room service and FFmpeg video encoder require a server.
+
+```sh
+docker build -t doodle-dash .
+docker run --init --name doodle-dash -p 127.0.0.1:3000:3000 doodle-dash
+```
+
+A reverse proxy such as Caddy can terminate TLS and forward WebSocket upgrades. Example Caddyfile, replacing the sample domain with one pointing to your host.
+
+```caddyfile
+draw.example.com {
+  reverse_proxy 127.0.0.1:3000
+}
+```
+
+Keep the original Host or supply a trusted X-Forwarded-Host, pass WebSocket upgrades through on /play, and forward /cast without caching or buffering live segments. The service binds to 0.0.0.0 and honors the PORT environment variable. Only the temporary media paths under /cast need unauthenticated cross-origin reads for the receiver.
+
+Rooms and scores live in memory on this one instance and expire after two idle hours. A server restart clears them. Keep room codes private. Anyone with the code can view that room, and the first guest to join an open game takes its second seat. The server caps rooms at 256 and concurrent video feeds at four. Encoders stop after 30 seconds without a media request. This configuration is intended for small groups. Limit traffic at the proxy if running a public service.
+
+## Verify
+
+```sh
+npm test
+npm run build
+npx playwright install chromium
+npm run test:browser
+```
+
+The browser suite uses system Chromium when available, or set CHROMIUM_PATH. It covers two independent player contexts, the spectator screen, live strokes, undo, reconnects, spoken and typed answers, timeouts, responsive layouts and offline navigation. The sender test simulates the Google Cast session and uses a real encoded playlist. The video test decodes an actual segment to check for a newly drawn stroke. Physical discovery and playback require a Chromecast on your network.

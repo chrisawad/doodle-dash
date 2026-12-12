@@ -1,0 +1,198 @@
+import { useState, useEffect, useRef, useSyncExternalStore } from 'react'
+import { createRoot } from 'react-dom/client'
+import { Cast, CircleHelp, Download, LogOut, Volume2, VolumeX, X, Maximize2, Minimize2 } from 'lucide-react'
+import { Brand, Doodles } from './Art.tsx'
+import { Match } from './Match.tsx'
+import { Setup, Waiting } from './Setup.tsx'
+import { Help, Install, Modal, TV } from './Panels.tsx'
+import { useSession, restore, leave, clearError } from './session.ts'
+import { castActive, onCast, stopCast } from './cast.ts'
+import { registerInstall, isInstalled, promptInstall } from './install.ts'
+import { enableAudio, soundOn, toggleAudio } from './sound.ts'
+import './style.css'
+
+const query = new URLSearchParams(location.search)
+restore(query)
+
+type Overlay = 'help' | 'tv' | 'exit' | 'install' | null
+type Mode = 'local' | 'create' | 'join' | 'watch'
+function App() {
+  const { game, seat, viewers, status, tvStatus, error, players } = useSession()
+  const [mode, select] = useState<Mode>(query.has('tv') ? 'watch' : query.has('join') ? 'join' : 'local')
+  const [overlay, show] = useState<Overlay>(null)
+  const [sound, setSound] = useState(soundOn)
+  const [installed, setInstalled] = useState(isInstalled)
+  const [full, setFull] = useState(false)
+  const heading = useRef<HTMLHeadingElement>(null)
+  const active = useSyncExternalStore(onCast, castActive) || !!viewers
+  const watching = seat === 'tv'
+  const inGame = !!game || seat !== null || status === 'reconnecting'
+  const drawing = game?.phase === 'drawing'
+  const back = () => {
+    stopCast()
+    leave()
+    select('local')
+    show(null)
+  }
+  useEffect(() => {
+    registerInstall(() => setInstalled(isInstalled()))
+    const update = () => setFull(!!document.fullscreenElement)
+    document.addEventListener('fullscreenchange', update)
+    return () => document.removeEventListener('fullscreenchange', update)
+  }, [])
+  useEffect(() => {
+    if (inGame || mode === 'join' || mode === 'watch') heading.current?.focus()
+    window.scrollTo(0, 0)
+  }, [game?.phase, seat, mode === 'join', mode === 'watch'])
+  const close = () => show(null)
+  return (
+    <div
+      className={
+        'app' + (inGame ? ' playing' : '') + (drawing ? ' drawing' : '') + (watching ? ' tv-mode' : '')
+      }
+      onPointerDownCapture={enableAudio}
+      onKeyDownCapture={enableAudio}
+    >
+      <Doodles />
+      <header className="utility">
+        {inGame ? (
+          <button
+            type="button"
+            className="top-btn"
+            aria-label={watching ? 'Leave TV' : 'Leave game'}
+            onClick={() => (watching || !game || game.phase === 'finished' ? back() : show('exit'))}
+          >
+            <LogOut />
+            <span>Leave</span>
+          </button>
+        ) : null}
+        {!watching && (
+          <button
+            type="button"
+            className={'top-btn cast' + (active ? ' active' : '')}
+            onClick={() => show('tv')}
+            aria-label={active ? 'TV connected' : 'Cast to TV'}
+          >
+            <Cast />
+            <span>{active ? 'TV connected' : 'Cast to TV'}</span>
+          </button>
+        )}
+        <div className="tools">
+          {watching && document.fullscreenEnabled && (
+            <button
+              type="button"
+              className="top-btn round"
+              aria-label={full ? 'Exit full screen' : 'Full screen'}
+              onClick={() =>
+                full ? document.exitFullscreen() : document.documentElement.requestFullscreen()
+              }
+            >
+              {full ? <Minimize2 /> : <Maximize2 />}
+            </button>
+          )}
+          <button
+            type="button"
+            className="top-btn round"
+            aria-label={sound ? 'Mute sound' : 'Turn sound on'}
+            aria-pressed={sound}
+            onClick={() => setSound(toggleAudio())}
+          >
+            {sound ? <Volume2 /> : <VolumeX />}
+          </button>
+          {!watching && (
+            <button type="button" className="top-btn" onClick={() => show('help')} aria-label="How to play">
+              <CircleHelp />
+              <span>How to play</span>
+            </button>
+          )}
+        </div>
+      </header>
+      <main>
+        <h1 ref={heading} tabIndex={-1}>
+          <Brand />
+          <span className="sr">{game ? ' ' + game.phase : ''}</span>
+        </h1>
+        {status === 'reconnecting' && (
+          <p className="notice" role="status">
+            Reconnecting to your room…
+          </p>
+        )}
+        {game && typeof seat === 'number' && status === 'connected' && !players[1 - seat] && (
+          <p className="notice" role="status">
+            {game.names[1 - seat]} lost connection.
+          </p>
+        )}
+        {tvStatus === 'reconnecting' && (
+          <p className="notice" role="status">
+            Reconnecting to TV…
+          </p>
+        )}
+        {error && inGame && (
+          <p className="notice" role="alert">
+            {error}
+            <button className="close" aria-label="Dismiss" onClick={clearError}>
+              <X />
+            </button>
+          </p>
+        )}
+        {game ? (
+          <Match game={game} exit={back} />
+        ) : watching ? (
+          <section className="panel center">
+            <h2>Ready to watch</h2>
+            <p>Waiting for the players…</p>
+          </section>
+        ) : seat === 0 ? (
+          <Waiting />
+        ) : (
+          status !== 'reconnecting' && (
+            <Setup
+              mode={mode}
+              onMode={(next) => {
+                if (next === 'local' || next === 'create') history.replaceState({}, '', location.pathname)
+                select(next)
+              }}
+            />
+          )
+        )}
+        {!installed && !inGame && (
+          <button
+            type="button"
+            className="install text-action"
+            onClick={async () => {
+              if (!(await promptInstall())) show('install')
+            }}
+          >
+            <Download />
+            Install app
+          </button>
+        )}
+      </main>
+      {overlay === 'tv' && (
+        <TV
+          close={close}
+          watch={() => {
+            close()
+            select('watch')
+            history.replaceState({}, '', import.meta.env.BASE_URL + '?tv')
+          }}
+        />
+      )}
+      {overlay === 'help' && <Help close={close} />}
+      {overlay === 'install' && <Install close={close} />}
+      {overlay === 'exit' && (
+        <Modal title="Leave this game?" close={close}>
+          <p>This will end the game for both players and clear the scores.</p>
+          <button className="btn primary" onClick={close}>
+            Keep playing
+          </button>
+          <button className="text-action" onClick={back}>
+            Leave game
+          </button>
+        </Modal>
+      )}
+    </div>
+  )
+}
+
+createRoot(document.getElementById('root')!).render(<App />)

@@ -1,0 +1,193 @@
+import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { Cast, Download, ExternalLink, X, Tv, ArrowRight } from 'lucide-react'
+import { castActive, castScreen, customReceiver, loadCast, onCast, stopCast } from './cast.ts'
+import { connect, stopMirror, useSession } from './session.ts'
+import { CopyLink } from './Setup.tsx'
+
+export function Modal({ title, close, children }: { title: string; close: () => void; children: ReactNode }) {
+  const modal = useRef<HTMLDialogElement>(null)
+  useEffect(() => {
+    const element = modal.current!
+    element.showModal()
+    return () => element.close()
+  }, [])
+  return (
+    <dialog
+      ref={modal}
+      aria-labelledby="dialog-title"
+      className="panel modal"
+      onClose={close}
+      {...{ closedby: 'any' }}
+    >
+      <div className="modal-head">
+        <h1 id="dialog-title">{title}</h1>
+        <form method="dialog">
+          <button aria-label="Close" className="close" autoFocus>
+            <X />
+          </button>
+        </form>
+      </div>
+      {children}
+    </dialog>
+  )
+}
+
+export function Help({ close }: { close: () => void }) {
+  return (
+    <Modal title="How to play" close={close}>
+      <ol className="help">
+        <li>
+          <b>Pick a mode.</b> Pass one phone between you, or create a room and invite a friend on a second
+          phone.
+        </li>
+        <li>
+          <b>Choose in secret.</b> Each player draws once per round. Pick one of three words to start a
+          60-second turn.
+        </li>
+        <li>
+          <b>Draw a clue.</b> Use pictures, no letters or numbers. Share the drawing on TV or show your phone
+          with the word hidden.
+        </li>
+        <li>
+          <b>Beat the clock.</b> Say your guess out loud and have the artist tap “Guessed it!” Or type the
+          answer on your own phone.
+        </li>
+      </ol>
+      <div className="tip">
+        A correct guess earns 100 points plus the seconds left. The artist gets 50. Time’s up? Both get zero.
+        Highest score wins!
+      </div>
+    </Modal>
+  )
+}
+export function Install({ close }: { close: () => void }) {
+  return (
+    <Modal title="Install app" close={close}>
+      <p>Keep Doodle Dash on your home screen. Pass &amp; play works offline after the first visit.</p>
+      <p>
+        <b>Android or desktop</b>
+        <br />
+        Open the browser menu and choose <strong>Install app</strong> or <strong>Add to Home screen</strong>.
+      </p>
+      <p>
+        <b>iPhone or iPad</b>
+        <br />
+        In Safari, tap Share, then <strong>Add to Home Screen</strong>.
+      </p>
+      <div className="tip">
+        <Download size={20} /> Open in a full browser on HTTPS to install.
+      </div>
+    </Modal>
+  )
+}
+export function TV({ close, watch }: { close: () => void; watch: () => void }) {
+  const { tvCode, tvStatus, viewers, error, game, seat } = useSession()
+  const [canCast, ready] = useState<boolean>()
+  const [pending, setPending] = useState(false)
+  const [issue, show] = useState('')
+  const active = useSyncExternalStore(onCast, castActive)
+  const href = new URL(import.meta.env.BASE_URL + '?tv=' + tvCode, location.origin).href
+  const staticSite = import.meta.env.VITE_STATIC === 'true'
+  const canStream =
+    customReceiver || (!staticSite && !['localhost', '127.0.0.1', '[::1]'].includes(location.hostname))
+  useEffect(() => {
+    connect({ type: 'mirror' })
+    if (canStream) void loadCast().then(ready)
+  }, [canStream])
+
+  return (
+    <Modal title="Cast to TV" close={close}>
+      <p>Only the drawing, timer and scores appear on TV. The answer stays hidden until the turn ends.</p>
+      {active ? (
+        <button className="btn primary" onClick={stopCast}>
+          <Cast />
+          Stop casting
+        </button>
+      ) : canStream && canCast !== false ? (
+        <button
+          className="btn primary"
+          disabled={(!customReceiver && !tvCode) || pending || !canCast}
+          onClick={async () => {
+            show('')
+            setPending(true)
+            try {
+              await castScreen(tvCode)
+              close()
+            } catch (err) {
+              show((err as Error).message)
+            } finally {
+              setPending(false)
+            }
+          }}
+        >
+          <Cast />
+          {pending ? 'Connecting…' : canCast ? 'Choose Chromecast' : 'Checking for Cast…'}
+        </button>
+      ) : (
+        <div className="tip">
+          {canStream
+            ? 'Use Chrome on Android or desktop for Chromecast.'
+            : 'Open the TV view in desktop Chrome and choose Cast from its menu. Cast only the TV tab to keep your word private.'}
+        </div>
+      )}
+      {canCast && !active && <p className="minor">Use the same Wi-Fi as the TV.</p>}
+      {(issue || error) && (
+        <p role="alert" className="error">
+          {issue || error}
+        </p>
+      )}
+      <h2 className="tv-heading">
+        <Tv /> Browser TV view
+      </h2>
+      {tvCode ? (
+        <>
+          <p>Open this link on a second screen, or select “Watch on TV” in this game and enter the code.</p>
+          <strong className="room-code">{tvCode}</strong>
+          <div className="tv-links">
+            <a className="btn quiet" target="_blank" rel="noopener" href={href}>
+              <ExternalLink />
+              Open TV view
+            </a>
+            <CopyLink href={href} />
+          </div>
+          {viewers > 0 && (
+            <p role="status">
+              {viewers} screen{viewers > 1 ? 's' : ''} connected
+            </p>
+          )}
+        </>
+      ) : tvStatus === 'idle' ? (
+        <button className="text-action" onClick={() => connect({ type: 'mirror' })}>
+          Retry connection
+        </button>
+      ) : (
+        <p role="status">Connecting…</p>
+      )}
+      {!game && seat === null && (
+        <button
+          className="text-action"
+          onClick={() => {
+            stopCast()
+            stopMirror()
+            watch()
+          }}
+        >
+          Watch on TV
+          <ArrowRight />
+        </button>
+      )}
+      {tvCode && (viewers > 0 || active) && (
+        <button
+          className="text-action"
+          onClick={() => {
+            stopCast()
+            stopMirror()
+            close()
+          }}
+        >
+          Disconnect TV
+        </button>
+      )}
+    </Modal>
+  )
+}
