@@ -6,7 +6,7 @@ import { Match } from './Match.tsx'
 import { Setup, Waiting } from './Setup.tsx'
 import { Help, Install, Modal, TV } from './Panels.tsx'
 import { useSession, restore, leave, clearError } from './session.ts'
-import { castActive, onCast, stopCast } from './cast.ts'
+import { castActive, onCast } from './cast.ts'
 import { registerInstall, isInstalled, promptInstall } from './install.ts'
 import { enableAudio, soundOn, toggleAudio } from './sound.ts'
 import './style.css'
@@ -29,7 +29,6 @@ function App() {
   const inGame = !!game || seat !== null || status === 'reconnecting'
   const drawing = game?.phase === 'drawing'
   const back = () => {
-    stopCast()
     leave()
     select('local')
     show(null)

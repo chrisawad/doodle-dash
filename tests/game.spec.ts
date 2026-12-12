@@ -174,6 +174,40 @@ test('two phones sync with TV, resume, and credit both spoken and typed guesses'
   await friend.close()
 })
 
+test('a remote player leaving ends the private TV session before another game can start', async ({
+  page,
+  browser,
+}) => {
+  await page.goto(root)
+  await page.getByText('Two phones').click()
+  await page.getByPlaceholder('Enter your name').fill('Ana')
+  await press(page, 'Create room')
+  const code = await page.locator('.room-code').textContent()
+  const tv = await tvScreen(page)
+  const guest = await browser.newPage()
+  try {
+    await prepare(guest)
+    await guest.goto(root + '?join=' + code)
+    await guest.getByPlaceholder('Enter your name').fill('Toby')
+    await press(guest, 'Join game')
+    await expect(tv.getByText('Ana is picking a word…')).toBeVisible()
+    await press(guest, 'Leave game')
+    await guest.getByRole('dialog').getByText('Leave game', { exact: true }).click()
+    await expect(page.getByText('The other player left the game.')).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Cast to TV' })).toBeVisible()
+    await expect(tv.getByRole('button', { name: 'Watch game' })).toBeVisible()
+    await page.getByText('Pass & play').click()
+    await page.getByPlaceholder('Player 1').fill('Rae')
+    await page.getByPlaceholder('Player 2').fill('Lee')
+    await press(page, 'Start game')
+    await expect(page.getByText('Pass to Rae')).toBeVisible()
+    await expect(tv.getByRole('button', { name: 'Watch game' })).toBeVisible()
+  } finally {
+    await tv.close()
+    await guest.close()
+  }
+})
+
 test('landscape phones keep the drawing area, clock and spoken guess control within reach', async ({
   page,
 }) => {

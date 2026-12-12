@@ -34,7 +34,7 @@ type Sender = {
   }
   chrome: {
     cast: {
-      AutoJoinPolicy: { ORIGIN_SCOPED: string }
+      AutoJoinPolicy: { ORIGIN_SCOPED: string; TAB_AND_ORIGIN_SCOPED: string }
       media: {
         DEFAULT_MEDIA_RECEIVER_APP_ID: string
         StreamType: { LIVE: string }
@@ -114,7 +114,8 @@ export function loadCast() {
       context = framework.CastContext.getInstance()
       context.setOptions({
         receiverApplicationId: appId || media.DEFAULT_MEDIA_RECEIVER_APP_ID,
-        autoJoinPolicy: AutoJoinPolicy.ORIGIN_SCOPED,
+        // A second game tab must not automatically publish to the first tab's TV.
+        autoJoinPolicy: customReceiver ? AutoJoinPolicy.TAB_AND_ORIGIN_SCOPED : AutoJoinPolicy.ORIGIN_SCOPED,
       })
       context.addEventListener(framework.CastContextEventType.SESSION_STATE_CHANGED, (e) => {
         if (e.sessionState === 'SESSION_ENDED') update(false)

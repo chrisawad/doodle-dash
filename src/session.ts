@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from 'react'
-import { castActive, onCast, sendDisplay } from './cast.ts'
+import { castActive, onCast, sendDisplay, stopCast } from './cast.ts'
 import { addInk } from './Board.tsx'
 import { createGame, applyAction, publicGame, type Action, type Difficulty, type Game } from './game.ts'
 import type { Ink, Join, Request, Response, Role, Stroke } from './protocol.ts'
@@ -142,7 +142,12 @@ class Connection {
           set({ miss: data.text })
           break
         case 'error':
-          if (data.fatal) this.reset()
+          if (data.fatal) {
+            // Losing a seated player's room ends its TV session too. A failed
+            // mirror or initial join should only reset that connection.
+            if (!this.shared && this.handshake?.type === 'resume') leave()
+            else this.reset()
+          }
           set({ error: data.message })
       }
     }
@@ -233,6 +238,7 @@ export function clearError() {
   set({ error: '' })
 }
 export function leave() {
+  stopCast()
   room.reset()
   stopMirror()
   remember('dd-local', null)

@@ -58,9 +58,12 @@ test('registered Cast receiver works from static files without a room or video s
       contentType: 'application/javascript',
       body: `
       const context = {
-        setOptions({receiverApplicationId}) { this.appId = receiverApplicationId },
+        setOptions(options) { this.options = options },
         addEventListener() {},
-        async requestSession() { if (this.appId !== 'ABCD1234') throw Error() },
+        async requestSession() {
+          if (this.options.receiverApplicationId !== 'ABCD1234' ||
+              this.options.autoJoinPolicy !== 'tab_and_origin_scoped') throw Error()
+        },
         getCurrentSession() { return { sendMessage: bridge } },
         endCurrentSession() {}
       }
@@ -68,7 +71,10 @@ test('registered Cast receiver works from static files without a room or video s
         CastContext: { getInstance: () => context },
         CastContextEventType: { SESSION_STATE_CHANGED: 'sessionstatechanged' }
       }}
-      window.chrome.cast = { AutoJoinPolicy: { ORIGIN_SCOPED: 'origin_scoped' }, media: {} }
+      window.chrome.cast = {
+        AutoJoinPolicy: { TAB_AND_ORIGIN_SCOPED: 'tab_and_origin_scoped', ORIGIN_SCOPED: 'origin_scoped' },
+        media: {}
+      }
       window.__onGCastApiAvailable(true)
     `,
     }),
