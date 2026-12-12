@@ -98,13 +98,27 @@
     return width >= 64 && width <= 2048 && width === bytes.getUint32(20)
   }
 
+  function zoomInvite(enlarged) {
+    invitation.setAttribute('aria-pressed', String(enlarged))
+    byId('zoom-hint').textContent = enlarged ? 'Tap to return' : 'Tap to enlarge'
+  }
+  document.addEventListener('click', (event) => {
+    if (invitation.getAttribute('aria-pressed') === 'true') zoomInvite(false)
+    else if (invitation.contains(event.target)) zoomInvite(true)
+  })
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape') zoomInvite(false)
+  })
+
   function showInvite(code, qr, waiting) {
     if (typeof code !== 'string' || !/^[A-Z2-9]{5}$/.test(code) || !validImage(qr)) {
       invitation.hidden = true
+      zoomInvite(false)
       image.removeAttribute('src')
       byId('code').textContent = ''
       return
     }
+    if (byId('code').textContent !== code) zoomInvite(false)
     if (image.getAttribute('src') !== qr) image.src = qr
     byId('code').textContent = code
     invitation.classList.toggle('waiting', waiting)
@@ -223,6 +237,7 @@
     if (context.getSenders().length === 0) context.stop()
   })
   context.start({
+    uiConfig: { touchScreenOptimizedApp: true },
     customNamespaces: { [namespace]: framework.system.MessageType.JSON },
     disableIdleTimeout: true,
     skipPlayersLoad: true,

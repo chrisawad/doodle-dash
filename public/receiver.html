@@ -68,6 +68,11 @@
         border-radius: 1.4vmin;
         box-shadow: .15vmin .24vmin var(--ink);
       }
+      #invite {
+        font: inherit;
+        color: inherit;
+        cursor: zoom-in;
+      }
       #invite:not([hidden]) {
         display: flex;
         justify-content: space-evenly;
@@ -77,12 +82,28 @@
       }
       #qr { width: min(58%, 23vmin); height: auto; image-rendering: pixelated }
       #code { display: block; font-size: .88em; margin-top: .35em; letter-spacing: .07em }
+      #zoom-hint { display: none; font-size: .72em; margin-top: .6em; color: #514184 }
+      @media (any-pointer: coarse) { #zoom-hint { display: block } }
       #invite.waiting { flex-direction: column; padding: 2vmin }
       #invite.waiting img { width: 96% }
       @media (max-aspect-ratio: 6/5) {
         main { grid-template-columns: minmax(0, 1fr); width: min(92vw, 61vh) }
         #invite.waiting img { width: 30vmin }
       }
+      #invite[aria-pressed="true"] {
+        position: fixed;
+        inset: 0;
+        margin: auto;
+        width: 78vmin;
+        height: 92vmin;
+        flex-direction: column;
+        justify-content: center;
+        box-shadow: 0 0 0 100vmax #202031b8;
+        cursor: zoom-out;
+        font-size: 4vmin;
+      }
+      #invite[aria-pressed="true"] #qr { width: 68vmin }
+      #invite[aria-pressed="true"] #zoom-hint { display: block }
     </style>
     <script defer src="https://www.gstatic.com/cast/sdk/libs/caf_receiver/v3/cast_receiver_framework.js"></script>
     <script defer src="./receiver.js"></script>
@@ -102,10 +123,10 @@
           <p id="answer" role="status"></p>
         </div>
         <dl aria-label="Scoreboard" hidden></dl>
-        <figure class="card" id="invite" hidden>
+        <button class="card" type="button" id="invite" aria-pressed="false" hidden>
           <img id="qr" alt="QR code to join the game" width="256" height="256">
-          <figcaption>Scan to join<strong id="code"></strong></figcaption>
-        </figure>
+          <span>Scan to join<strong id="code"></strong><span id="zoom-hint" aria-hidden="true">Tap to enlarge</span></span>
+        </button>
       </aside>
     </main>
   </body>

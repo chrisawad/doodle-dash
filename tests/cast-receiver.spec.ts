@@ -10,10 +10,13 @@ import type { Request } from '../src/protocol.ts'
 type Display = Extract<Request, { type: 'publish' | 'ink' }> & { qr?: string }
 type Sender = Window & { DoodleCast: typeof import('../src/cast.ts') }
 type Receiver = Window & {
+  touchOptimized: boolean
   deliver(namespace: string, data: object, senderId?: string): void
   disconnect(senderId: string): void
   replies: object[]
 }
+
+test.use({ hasTouch: true })
 
 test('registered Cast receiver works from static files without a room or video service', async ({ page }) => {
   // Bundle just the production sender in memory with a test receiver ID. The
@@ -49,7 +52,7 @@ test('registered Cast receiver works from static files without a room or video s
         addEventListener(_, listener) { window.disconnect = senderId => listener({ senderId }) },
         getSenders() { return [] },
         stop() {},
-        start(options) { this.namespaces = options.customNamespaces },
+        start(options) { window.touchOptimized = options.uiConfig?.touchScreenOptimizedApp },
       }
       window.cast = { framework: {
         CastReceiverContext: { getInstance: () => context },
@@ -59,6 +62,7 @@ test('registered Cast receiver works from static files without a room or video s
       }),
   )
   await tv.goto(origin + 'receiver.html')
+  expect(await tv.evaluate(() => (window as unknown as Receiver).touchOptimized)).toBe(true)
   const ns = 'urn:x-cast:com.doodledash.display'
   const status = (requestId: number) =>
     tv.evaluate(
@@ -98,6 +102,7 @@ test('registered Cast receiver works from static files without a room or video s
         CastContext: { getInstance: () => context },
         CastContextEventType: { SESSION_STATE_CHANGED: 'sessionstatechanged' }
       }}
+      window.chrome ??= {}
       window.chrome.cast = {
         AutoJoinPolicy: { TAB_AND_ORIGIN_SCOPED: 'tab_and_origin_scoped', ORIGIN_SCOPED: 'origin_scoped' },
         media: {}
@@ -222,13 +227,26 @@ test('registered Cast receiver works from static files without a room or video s
   await expect(tv.locator('#answer')).toBeEmpty()
   expect(messages.length).toBeGreaterThan(1)
   expect(messages.every((packet) => Buffer.byteLength(packet) < 65536)).toBe(true)
-  for (const [width, height] of [[1280, 720], [1280, 800], [1024, 768]]) {
+  const invite = tv.getByRole('button', { name: /Scan to join/ })
+  for (const [width, height] of [[1280, 720], [1280, 800], [1024, 768], [1024, 600]]) {
     await tv.setViewportSize({ width, height })
     await expect(image).toBeInViewport({ ratio: 1 })
     await expect(tv.locator('canvas')).toBeInViewport({ ratio: 1 })
     await expect(tv.getByRole('timer')).toBeInViewport({ ratio: 1 })
     expect(await tv.evaluate(() => document.documentElement.scrollHeight)).toBe(height)
+    await invite.tap()
+    await expect(invite).toHaveAttribute('aria-pressed', 'true')
+    await expect(invite).toBeInViewport({ ratio: 1 })
+    expect(await image.evaluate((el) => el.clientWidth)).toBeGreaterThan(height * 0.6)
+    await expect(image).toHaveAttribute('src', qr)
+    await expect(tv.locator('#answer')).toBeEmpty()
+    await invite.tap()
+    await expect(invite).toHaveAttribute('aria-pressed', 'false')
   }
+  await invite.press('Enter')
+  await expect(invite).toHaveAttribute('aria-pressed', 'true')
+  await tv.keyboard.press('Escape')
+  await expect(invite).toHaveAttribute('aria-pressed', 'false')
   group.phase = 'finished'
   await deliver({ ...waiting, game: group })
   await expect(tv.getByText('Hal wins!')).toBeVisible()
@@ -236,7 +254,9 @@ test('registered Cast receiver works from static files without a room or video s
   await expect(image).toBeHidden()
   await deliver(waiting)
   await expect(image).toBeVisible()
+  await invite.tap()
   await disconnect()
+  await expect(tv.locator('#invite')).toHaveAttribute('aria-pressed', 'false')
   await expect(image).not.toHaveAttribute('src')
   await expect(tv.locator('#code')).toBeEmpty()
   await expect(tv.locator('dl')).toBeEmpty()
