@@ -45,6 +45,10 @@ export function Help({ close }: { close: () => void }) {
           host can start it early from QR. Everyone starts over with zero points.
         </li>
         <li>
+          <b>Kids mode</b> adds pictures and speech on this device. Tap a picture to make it bigger or a
+          speaker to hear the word. Use headphones to keep words secret.
+        </li>
+        <li>
           <b>Choose in secret.</b> Each player draws once per round. Pick one of three words to start a
           60-second turn.
         </li>

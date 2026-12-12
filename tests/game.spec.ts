@@ -1,4 +1,6 @@
 import { test, expect, type Page } from '@playwright/test'
+import { words as decks } from '../src/words.ts'
+import { pictureFor } from '../src/pictures/index.ts'
 
 const pages = process.env.PAGES_TEST === '1'
 const root = pages ? process.env.VITE_BASE_PATH || '/doodle-dash/' : '/'
@@ -20,7 +22,7 @@ async function oneRound(page: Page) {
   await page.locator('label[for=hard]').click()
   await expect(page.locator('#hard')).toBeChecked()
 }
-async function tvScreen(page: Page) {
+async function tvScreen(page: Page, beforeOpen?: (screen: Page) => Promise<void>) {
   await press(page, 'Cast to TV')
   const link = page.getByRole('link', { name: 'Open TV view' })
   await expect(link).toBeVisible()
@@ -29,6 +31,7 @@ async function tvScreen(page: Page) {
     .browser()!
     .newPage({ viewport: { width: 1366, height: 768 } })
   await prepare(screen)
+  await beforeOpen?.(screen)
   const tvUrl = new URL((await link.getAttribute('href'))!)
   expect(tvUrl.pathname).toBe(root)
   await screen.goto(tvUrl.href)
@@ -40,6 +43,7 @@ async function pick(page: Page) {
   await press(page, 'I’m ready')
   const options = page.locator('.choices>button')
   await expect(options).toHaveCount(3)
+  await expect(page.locator('.kid-choice, .speak-word, .see-word')).toHaveCount(0)
   const words = await options.allTextContents()
   expect(new Set(words).size).toBe(3)
   await options.first().click()
@@ -67,6 +71,207 @@ async function draw(page: Page) {
   await page.mouse.up()
   await expect.poll(() => marked(page)).toBe(true)
 }
+
+async function mockSpeech(page: Page) {
+  await page.addInitScript(() => {
+    const calls: string[] = []
+    // Leave speech in progress until the game explicitly cancels it.
+    const synth = Object.assign(new EventTarget(), {
+      speaking: false,
+      getVoices: () => [{ name: 'Test voice', lang: 'en-US', localService: true, default: true }],
+      speak(utterance: SpeechSynthesisUtterance) {
+        this.speaking = true
+        calls.push(utterance.text)
+      },
+      cancel() {
+        this.speaking = false
+        calls.push('[cancel]')
+      },
+    })
+    Object.defineProperties(window, {
+      speechCalls: { value: calls },
+      speechSynthesis: { value: synth },
+      SpeechSynthesisUtterance: {
+        value: class extends EventTarget {
+          text: string
+          constructor(text = '') {
+            super()
+            this.text = text
+          }
+        },
+      },
+    })
+  })
+}
+
+const speechCalls = (page: Page) =>
+  page.evaluate(() => (window as typeof window & { speechCalls: string[] }).speechCalls)
+
+test('Kids mode belongs to the device and lets the artist hear and preview the original words privately', async ({
+  page,
+  browser,
+  baseURL,
+}) => {
+  await mockSpeech(page)
+  await page.goto(root)
+  await page.getByText('2–8 phones').click()
+  await page.getByPlaceholder('Enter your name').fill('Ana')
+  await expect(page.locator('#easy')).toBeChecked()
+  await expect(page.locator('#kids')).not.toBeChecked()
+  await page.locator('label[for=kids]').click()
+  await expect(page.locator('#easy')).toBeChecked()
+  await page.locator('label[for=medium]').click()
+  await expect(page.locator('#medium')).toBeChecked()
+  await expect(page.locator('#kids')).toBeChecked()
+  await press(page, 'Create room')
+  const code = await page.locator('.room-code').innerText()
+  const tv = await tvScreen(page, mockSpeech)
+  const guest = await browser.newPage({ baseURL })
+  try {
+    await prepare(guest)
+    await mockSpeech(guest)
+    await guest.goto(root + '?join=' + code)
+    await expect(guest.locator('#kids')).not.toBeChecked()
+    await guest.getByPlaceholder('Enter your name').fill('Ben')
+    await press(guest, 'Join game')
+    for (const view of [page, guest, tv]) {
+      await expect(view.locator('.round-tag')).toContainText(/medium/i)
+    }
+    await press(page, 'I’m ready')
+    const choices = page.locator('.choices .kid-choice')
+    await expect(choices).toHaveCount(3)
+    const words = await choices.locator('.pick-word .word-label').allTextContents()
+    expect(new Set(words).size).toBe(3)
+    for (const [i, word] of words.entries()) {
+      const row = choices.nth(i)
+      expect(decks.medium).toContain(word)
+      const image = row.locator('.see-word')
+      await expect(image).toHaveAccessibleName('See ' + word)
+      expect(await image.locator('img').getAttribute('src')).toBe(pictureFor(word))
+      await expect(row.locator('.speak-word')).toHaveAccessibleName('Hear ' + word)
+    }
+    const choice = choices.nth(1)
+    await expect(page.locator('.choices a')).toHaveCount(0)
+    await choice.locator('.see-word').tap()
+    const modal = page.getByRole('dialog', { name: words[1] })
+    await expect(modal).toBeVisible()
+    await modal.locator('.word-picture').evaluate((img: HTMLImageElement) => img.decode())
+    await press(page, 'Close')
+    await expect(choices.locator('.word-label')).toHaveText(words)
+    expect((await speechCalls(page)).filter((event) => event !== '[cancel]')).toEqual([])
+    const hear = choice.getByRole('button', { name: 'Hear ' + words[1], exact: true })
+    await hear.tap()
+    await expect.poll(async () => (await speechCalls(page)).at(-1)).toBe(words[1])
+    await press(page, 'Mute sound')
+    await expect(hear).toBeDisabled()
+    await expect.poll(async () => (await speechCalls(page)).at(-1)).toBe('[cancel]')
+    await press(page, 'Turn sound on')
+    await hear.tap()
+    await expect.poll(async () => (await speechCalls(page)).filter((v) => v === words[1])).toHaveLength(2)
+    const calls = await speechCalls(page)
+    expect(calls.filter((event) => event !== '[cancel]')).toEqual([words[1], words[1]])
+    expect(calls.slice(calls.indexOf(words[1]) + 1, calls.lastIndexOf(words[1]))).toContain('[cancel]')
+    await expect(choices).toHaveCount(3)
+    await expect(page.getByRole('timer')).toHaveCount(0)
+    for (const viewer of [guest, tv]) {
+      await expect(viewer.getByText('Ana is picking a word…')).toBeVisible()
+      await expect(viewer.locator('.choices, .speak-word, .see-word')).toHaveCount(0)
+    }
+    await choice.locator('.pick-word').tap()
+    await expect(page.getByRole('timer')).toBeVisible()
+    expect((await speechCalls(page)).slice(calls.length)).toContain('[cancel]')
+    expect(await page.locator('.kids-row .thumbnail').getAttribute('src')).toBe(pictureFor(words[1]))
+    await expect(page.locator('.secret')).toContainText(words[1])
+    for (const viewer of [guest, tv]) {
+      await expect(viewer.getByText('Ana is drawing')).toBeVisible()
+      await expect(viewer.locator('.secret, .speak-word, .see-word')).toHaveCount(0)
+      expect((await speechCalls(viewer)).filter((event) => event !== '[cancel]')).toEqual([])
+    }
+    await guest.locator('#guess').fill(words[1])
+    await press(guest, 'Send guess')
+    await expect(page.getByText('Ben guessed it!')).toBeVisible()
+    await press(guest, 'Next turn')
+    await expect(guest.locator('#kids')).not.toBeChecked()
+    await pick(guest)
+    await expect(page.locator('.kid-choice, .speak-word, .see-word')).toHaveCount(0)
+  } finally {
+    await Promise.all([guest.close(), tv.close()])
+  }
+})
+
+test('Kids mode preserves hard difficulty and works on a small phone without speech synthesis', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 640 })
+  await page.addInitScript(() => {
+    Reflect.deleteProperty(window, 'speechSynthesis')
+    Reflect.deleteProperty(window, 'SpeechSynthesisUtterance')
+  })
+  await page.goto(root)
+  expect(await page.evaluate(() => typeof window.speechSynthesis)).toBe('undefined')
+  await page.locator('label[for=kids]').tap()
+  await page.reload()
+  await expect(page.locator('#kids')).toBeChecked()
+  await page.getByPlaceholder('Player 1').fill('Ada')
+  await page.getByPlaceholder('Player 2').fill('Sam')
+  await expect(page.locator('#easy')).toBeChecked()
+  await page.locator('label[for=hard]').tap()
+  for (const checked of [false, true]) {
+    await page.locator('label[for=kids]').tap()
+    await expect(page.locator('#kids')).toBeChecked({ checked })
+    await expect(page.locator('#hard')).toBeChecked()
+  }
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320)
+  await press(page, 'Start game')
+  await expect(page.locator('.round-tag')).toContainText(/hard/i)
+  await press(page, 'I’m ready')
+  const picks = page.locator('.kid-choice .pick-word')
+  await expect(picks).toHaveCount(3)
+  await expect(page.locator('.speak-word:enabled')).toHaveCount(0)
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320)
+  const word = await picks.last().locator('.word-label').innerText()
+  expect(decks.hard).toContain(word)
+  await page.context().setOffline(true)
+  await expect(page.locator('.see-word .thumbnail')).toHaveCount(3)
+  await page.locator('.see-word').last().tap()
+  const preview = page.getByRole('dialog', { name: word })
+  await expect(preview).toBeVisible()
+  const image = preview.locator('.word-picture')
+  expect(await image.getAttribute('src')).toBe(pictureFor(word))
+  await image.evaluate((img: HTMLImageElement) => img.decode())
+  await press(page, 'Close')
+  await expect(page.getByRole('timer')).toHaveCount(0)
+  await expect(page.locator('button.see-word')).toHaveCount(3)
+  await picks.last().tap()
+  await expect(page.locator('.secret')).toHaveText('Show word')
+  await expect(page.locator('.speak-word, .see-word')).toHaveCount(0)
+  await press(page, 'Show word')
+  await expect(page.locator('.secret')).toContainText(word)
+  await press(page, 'See ' + word)
+  await expect(preview).toBeVisible()
+  await press(page, 'Close')
+  await expect(page.getByRole('timer')).toBeInViewport()
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320)
+  await draw(page)
+  await press(page, 'Guessed it!')
+  await expect(page.getByText('Sam guessed it!')).toBeVisible()
+})
+
+test('every original prompt has a decodable offline illustration', async ({ page }) => {
+  const words = Object.values(decks).flat()
+  expect(pictureFor('__proto__')).toBe('')
+  expect(pictureFor('not a prompt')).toBe('')
+  const urls = words.map(pictureFor)
+  expect(urls.every((url) => url.startsWith('data:image/svg+xml'))).toBe(true)
+  await page.context().setOffline(true)
+  await page.evaluate(async (sources) => {
+    for (const src of sources) {
+      const img = new Image()
+      img.src = src
+      await img.decode()
+    }
+  }, urls)
+})
 
 test('pass and play keeps choices private, accepts spoken answers, hands off and times out', async ({
   page,

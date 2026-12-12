@@ -7,6 +7,7 @@ import { Modal } from './Panels.tsx'
 import { TURN_SECONDS, type Game } from './game.ts'
 import { TvInvite } from './Invite.tsx'
 import { play } from './sound.ts'
+import { KidsChoices, KidsSwitch, useKids, useWordHelp } from './Kids.tsx'
 
 function Clock({ game }: { game: Game }) {
   const { seat } = useSession()
@@ -166,12 +167,14 @@ function Drawing({ game }: { game: Game }) {
   const [reveal, show] = useState(seat !== null)
   const drawer = game.turn % game.names.length
   const artist = seat === null || seat === drawer
+  const kids = useKids() && artist && reveal
+  const help = useWordHelp(kids)
   const other = game.names.length === 2 ? game.names[1 - drawer] : undefined
   const prompt = game.names[drawer] + ' is drawing'
   const watching = seat === 'tv' || seat === 'mirror'
   return (
     <section className={'play-area' + (watching ? ' tv-board' : '')}>
-      <div className="game-row">
+      <div className={kids ? 'game-row kids-row' : 'game-row'}>
         {artist ? (
           <button className="secret" type="button" aria-pressed={reveal} onClick={() => show((v) => !v)}>
             {reveal ? (
@@ -189,8 +192,10 @@ function Drawing({ game }: { game: Game }) {
         ) : (
           <h2>{prompt}</h2>
         )}
+        {kids && help.controls(game.word)}
         <Clock game={game} />
       </div>
+      {kids && help.problem && <p role="status">{help.problem}</p>}
       <Board strokes={strokes} editable={artist} onInk={draw} />
       {watching && <TvInvite />}
       {artist ? (
@@ -218,6 +223,7 @@ function Drawing({ game }: { game: Game }) {
 
 export function Match({ game, exit }: { game: Game; exit: () => void }) {
   const { seat, strokes } = useSession()
+  const kids = useKids()
   const { phase, names, turn, rounds } = game
   const drawerIndex = turn % names.length
   const artist = seat === null || seat === drawerIndex
@@ -249,10 +255,13 @@ export function Match({ game, exit }: { game: Game; exit: () => void }) {
           <Face player={drawerIndex} />
           <h2>{seat === null ? 'Pass to ' + drawer : drawer + ', you’re up!'}</h2>
           <p>{guessing} Keep the next screen private.</p>
+          <KidsSwitch />
           <button className="btn primary" onClick={() => act({ type: 'ready' })}>
             I’m ready <ArrowRight />
           </button>
         </>
+      ) : phase === 'choose' && kids ? (
+        <KidsChoices choices={game.choices} />
       ) : phase === 'choose' ? (
         <>
           <h2>Pick a word</h2>

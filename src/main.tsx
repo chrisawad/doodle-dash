@@ -14,6 +14,7 @@ import {
 } from 'lucide-react'
 import { Brand, Doodles } from './Art.tsx'
 import { Match } from './Match.tsx'
+import { KidsPreference } from './Kids.tsx'
 import { Setup, Waiting } from './Setup.tsx'
 import { Help, Install, Modal, TV } from './Panels.tsx'
 import { UpdatePrompt } from './UpdatePrompt.tsx'
@@ -24,6 +25,7 @@ import { registerInstall, isInstalled, promptInstall } from './install.ts'
 import { enableAudio, soundOn, toggleAudio } from './sound.ts'
 import './style.css'
 import './invites.css'
+import './kids.css'
 
 const query = new URLSearchParams(location.search)
 restore(query)
@@ -247,4 +249,8 @@ function App() {
   )
 }
 
-createRoot(document.getElementById('root')!).render(<App />)
+createRoot(document.getElementById('root')!).render(
+  <KidsPreference>
+    <App />
+  </KidsPreference>,
+)

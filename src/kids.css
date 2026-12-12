@@ -1,0 +1,156 @@
+.kids-mode {
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 48px;
+  text-align: start;
+  font: 600 1.2rem/1.18 var(--heading);
+}
+.kids-mode small {
+  display: block;
+  margin-top: 2px;
+  font: 750 0.875rem/1.2 Nunito, sans-serif;
+  color: var(--muted);
+}
+.kids-icon {
+  font: 2rem/1 sans-serif;
+  width: 38px;
+  text-align: center;
+}
+.word-picture {
+  width: min(100%, 270px, 50dvh);
+  aspect-ratio: 1;
+  margin: auto;
+}
+.see-word .thumbnail {
+  width: 100%;
+  aspect-ratio: 1;
+}
+.kids-mode input {
+  appearance: none;
+  cursor: pointer;
+  display: flex;
+  flex: none;
+  align-items: center;
+  inline-size: 51px;
+  block-size: 31px;
+  padding: 3px;
+  margin: 0 0 0 auto;
+  border: 2px solid var(--ink);
+  border-radius: 20px;
+  background: #eeedf4;
+}
+.kids-mode input::before {
+  content: '';
+  inline-size: 21px;
+  block-size: 21px;
+  border-radius: 50%;
+  background: var(--ink);
+}
+.kids-mode input:checked {
+  background: var(--mint);
+  justify-content: flex-end;
+}
+@media (forced-colors: active) {
+  .kids-mode input::before {
+    background-color: ButtonText;
+  }
+}
+.handoff .kids-mode {
+  width: 100%;
+  padding: 8px 12px;
+  background: var(--paper);
+  border-radius: 15px;
+}
+.kid-choice {
+  --tint: var(--mint);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 56px 56px;
+  min-height: 62px;
+  gap: 10px;
+}
+.kid-choice:nth-child(2) {
+  --tint: var(--purple);
+}
+.kid-choice:nth-child(3) {
+  --tint: #ffadc0;
+}
+.kid-choice .pick-word {
+  justify-content: space-between;
+  overflow-wrap: anywhere;
+  text-align: start;
+  background-color: var(--tint);
+  font: 600 1.38rem/1.12 var(--heading);
+  padding: 8px 12px;
+  gap: 4px;
+}
+.see-word,
+.speak-word {
+  padding: 3px;
+}
+.see-word svg,
+.speak-word svg {
+  width: 27px;
+  height: 27px;
+}
+.speak-word.speaking {
+  background: var(--yellow);
+}
+.kids-row {
+  gap: 7px;
+}
+.kids-row .secret {
+  flex: 0 1 auto;
+  padding: 4px 6px;
+  min-width: 0;
+}
+.kids-row .see-word {
+  margin-right: auto;
+}
+.kids-row :is(.speak-word, .see-word) {
+  flex: 0 0 44px;
+  min-height: 44px;
+  border-radius: 12px;
+  box-shadow: 0 2px 0 var(--ink);
+}
+@container panel (max-width:360px) {
+  .kid-choice {
+    grid-template-columns: minmax(0, 1fr) 50px 50px;
+    gap: 7px;
+  }
+  .kid-choice .pick-word {
+    font-size: 1.18rem;
+    padding: 7px;
+  }
+  .pick-word .lucide {
+    width: 18px;
+  }
+}
+@container panel (max-width:300px) {
+  .kids-icon,
+  .pick-word .lucide {
+    display: none;
+  }
+  .kid-choice {
+    grid-template-columns: minmax(0, 1fr) 46px 46px;
+  }
+  .kid-choice .pick-word {
+    font-size: 1.1rem;
+  }
+}
+@media (max-width: 410px), (orientation: landscape) and (max-height: 680px) {
+  .kids-row .clock .lucide {
+    display: none;
+  }
+  .kids-row .clock {
+    min-width: 66px;
+    font-size: 1.22rem;
+    padding-inline: 6px;
+  }
+}
+@media (max-width: 350px), (orientation: landscape) and (max-height: 680px) {
+  .kids-row .secret .lucide {
+    display: none;
+  }
+}

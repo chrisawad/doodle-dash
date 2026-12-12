@@ -5,8 +5,11 @@ import { readFile } from 'node:fs/promises'
 
 const root = process.env.PAGES_TEST ? process.env.VITE_BASE_PATH || '/doodle-dash/' : '/'
 
-test('install manifest points to working, correctly sized icons', async ({ page, request }) => {
+test('install colors match the page background and the icons have the right sizes', async ({ page, request }) => {
   await page.goto(root)
+  const paper = '#fff9eb'
+  await expect(page.locator('html')).toHaveCSS('background-color', 'rgb(255, 249, 235)')
+  await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute('content', paper)
   const href = await page.locator('link[rel="manifest"]').getAttribute('href')
   const response = await request.get(href!)
   expect(response.ok()).toBe(true)
@@ -16,6 +19,8 @@ test('install manifest points to working, correctly sized icons', async ({ page,
     start_url: root,
     scope: root,
     display: 'standalone',
+    background_color: paper,
+    theme_color: paper,
     icons: expect.arrayContaining([
       expect.objectContaining({ sizes: '192x192' }),
       expect.objectContaining({ sizes: '512x512' }),

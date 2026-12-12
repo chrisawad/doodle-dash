@@ -16,6 +16,7 @@ import { QRCodeSVG } from 'qrcode.react'
 import { validateName, validateNames, type Difficulty } from './game.ts'
 import { start, connect, useSession, clearError } from './session.ts'
 import { Face, Star } from './Art.tsx'
+import { KidsSwitch } from './Kids.tsx'
 
 type Mode = 'local' | 'create' | 'join' | 'watch'
 const submitLabels = {
@@ -258,6 +259,7 @@ export function Setup({ mode, onMode }: { mode: Mode; onMode: (mode: Mode) => vo
           )}
         </fieldset>
       )}
+      {!watch && <KidsSwitch />}
       {publicGame && (
         <>
           {error && joiningPublic && (

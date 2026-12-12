@@ -1,5 +1,5 @@
 /* A nearby player scanning the phone must not see a prompt behind the dialog. */
-.sharing-invite :is(.secret, .choices) {
+.sharing-invite :is(.secret, .choices, .speak-word, .see-word) {
   visibility: hidden;
 }
 .invite-card {
