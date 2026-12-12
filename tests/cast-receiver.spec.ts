@@ -5,7 +5,10 @@ import type { Request } from '../src/protocol.ts'
 
 type Display = Extract<Request, { type: 'publish' | 'ink' }>
 type Sender = Window & { DoodleCast: typeof import('../src/cast.ts') }
-type Receiver = Window & { deliver(namespace: string, data: object): void }
+type Receiver = Window & {
+  deliver(namespace: string, data: object, senderId?: string): void
+  replies: object[]
+}
 
 test('registered Cast receiver works from static files without a room or video service', async ({ page }) => {
   // Bundle just the production sender in memory with a test receiver ID. The
@@ -30,12 +33,14 @@ test('registered Cast receiver works from static files without a room or video s
       route.fulfill({
         contentType: 'application/javascript',
         body: `
+      window.replies = []
       const context = {
         addCustomMessageListener(namespace, listener) {
-          window.deliver = (name, data) => {
-            if (namespace === name) listener({ senderId: 'phone', data })
+          window.deliver = (name, data, senderId = 'phone') => {
+            if (namespace === name) listener({ senderId, data })
           }
         },
+        sendCustomMessage(ns, senderId, data) { window.replies.push({ ns, senderId, data }) },
         addEventListener() {},
         start(options) { this.namespaces = options.customNamespaces },
       }
@@ -47,6 +52,21 @@ test('registered Cast receiver works from static files without a room or video s
       }),
   )
   await tv.goto(origin + 'receiver.html')
+  const ns = 'urn:x-cast:com.doodledash.display'
+  const status = (requestId: number) =>
+    tv.evaluate(
+      async ({ ns, requestId }) => {
+        const receiver = window as unknown as Receiver
+        receiver.replies.length = 0
+        receiver.deliver(ns, { type: 'getDisplayStatus', requestId }, 'another-phone')
+        receiver.deliver(ns, { type: 'getDisplayStatus', requestId: 'bad' })
+        receiver.deliver(ns, { type: 'getDisplayStatus', requestId })
+        await new Promise(requestAnimationFrame)
+        return receiver.replies
+      },
+      { ns, requestId },
+    )
+  expect(await status(1)).toEqual([])
   const messages: string[] = []
   await page.exposeFunction('bridge', async (ns: string, data: object) => {
     messages.push(JSON.stringify(data))
@@ -107,14 +127,30 @@ test('registered Cast receiver works from static files without a room or video s
       .locator('canvas')
       .evaluate((el) => (el as HTMLCanvasElement).getContext('2d')!.getImageData(500, 400, 1, 1).data[1])
   await expect.poll(pixel).toBe(0)
+  expect(await status(2)).toEqual([
+    {
+      ns,
+      senderId: 'phone',
+      data: {
+        type: 'displayStatus',
+        requestId: 2,
+        boardVisible: true,
+        strokeCount: 1,
+        timerVisible: true,
+        answerVisible: false,
+      },
+    },
+  ])
   await send({ type: 'ink', ink: { type: 'undo' } })
   await expect.poll(pixel).toBe(255)
+  expect(await status(3)).toMatchObject([{ data: { strokeCount: 0, answerVisible: false } }])
   expect(messages.join('')).not.toContain('"deck"')
   for (const choice of choices) expect(messages.join('')).not.toContain('"' + choice + '"')
 
   applyAction(game, { type: 'solved' })
   await send({ type: 'publish', game, strokes: [{ ...stroke, points: Array(18000).fill(400) }] })
   await expect(tv.locator('#answer')).toHaveText(game.word)
+  expect(await status(4)).toMatchObject([{ data: { timerVisible: false, answerVisible: true } }])
   expect(messages.filter((packet) => packet.includes('"type":"part"')).length).toBeGreaterThan(1)
   expect(messages.every((packet) => Buffer.byteLength(packet) < 65536)).toBe(true)
   await tv.close()

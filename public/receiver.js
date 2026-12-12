@@ -131,6 +131,24 @@
   let sender = null
   context.addCustomMessageListener(namespace, ({ data, senderId }) => {
     if (!data || (sender && senderId !== sender)) return
+    // A paired sender can verify the receiver after a paint without sending
+    // any names, prompts, scores or drawing data back over the connection.
+    if (data.type === 'getDisplayStatus') {
+      const { requestId } = data
+      if (!sender || !Number.isSafeInteger(requestId)) return
+      requestAnimationFrame(() => {
+        if (sender !== senderId) return
+        context.sendCustomMessage(namespace, senderId, {
+          type: 'displayStatus',
+          requestId,
+          boardVisible: !canvas.hidden,
+          strokeCount: strokes.length,
+          timerVisible: !byId('turn').hidden && !!byId('clock').textContent,
+          answerVisible: !byId('turn').hidden && !!byId('answer').textContent,
+        })
+      })
+      return
+    }
     if (data.type === 'hello' || data.type === 'publish') sender = senderId
     if (data.type === 'part') {
       if (typeof data.data !== 'string') return
