@@ -1,4 +1,7 @@
 import { expect, test } from '@playwright/test'
+import express from 'express'
+import { once } from 'node:events'
+import { readFile } from 'node:fs/promises'
 
 const root = process.env.PAGES_TEST ? process.env.VITE_BASE_PATH || '/doodle-dash/' : '/'
 
@@ -47,4 +50,106 @@ test('offline launches keep deep links and can start pass and play', async ({ pa
   await expect(page.locator('#root')).toContainText('Ada')
   await page.reload()
   await expect(page.locator('#root')).toContainText('Ada')
+})
+
+test('a Pages update waits for the game to end and reloads once when accepted', async ({ page }) => {
+  test.skip(process.env.PAGES_TEST !== '1', 'Uses the production Pages service worker')
+
+  // Isolate the worker on a fresh origin. Serve both releases from the same
+  // build so neither the preview server nor the on-disk deployment changes.
+  const html = await readFile('dist/index.html', 'utf8')
+  const worker = await readFile('dist/sw.js', 'utf8')
+  let updated = false
+  const app = express()
+  app.get([root, root + 'index.html'], (_, res) => {
+    res
+      .set('Cache-Control', 'no-store')
+      .type('html')
+      .send(updated ? html.replace('<body>', '<body data-release="second">') : html)
+  })
+  app.get(root + 'sw.js', (_, res) => {
+    res.set('Cache-Control', 'no-store').type('js').send(updated ? worker + '\n// second release' : worker)
+  })
+  app.use(root, express.static('dist'))
+  const server = app.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  try {
+    const address = server.address()
+    if (!address || typeof address === 'string') throw new Error('Expected a loopback port')
+    const button = (name: string) => page.getByRole('button', { name, exact: true })
+    const prompt = page.getByRole('dialog', { name: 'Update available' })
+    let loads = 0
+    page.on('load', () => loads++)
+    await page.goto('http://127.0.0.1:' + address.port + root)
+    await page.waitForFunction(() => navigator.serviceWorker.controller?.state === 'activated')
+    await expect(prompt).toHaveCount(0)
+    await expect(button('Update now')).toHaveCount(0)
+    const sibling = await page.context().newPage()
+    await sibling.goto(page.url())
+    await sibling.getByRole('button', { name: 'How to play' }).click()
+    const otherPrompt = sibling.getByRole('dialog', { name: 'Update available' })
+    await page.getByPlaceholder('Player 1').fill('Ada')
+    await page.getByPlaceholder('Player 2').fill('Mika')
+    await button('Start game').click()
+    await button('I’m ready').click()
+    const choice = page.locator('.choices button').first()
+    const word = await choice.innerText()
+    await choice.click()
+    await expect(page.getByRole('timer')).toBeVisible()
+
+    updated = true
+    await page.evaluate(async () => {
+      const registration = await navigator.serviceWorker.ready
+      await registration.update()
+    })
+    await page.waitForFunction(async () => (await navigator.serviceWorker.ready).waiting?.state === 'installed')
+    await expect(prompt).toHaveCount(0)
+    await expect(otherPrompt).toHaveCount(0)
+    await sibling.getByRole('button', { name: 'Close', exact: true }).click()
+    await expect(otherPrompt).toBeVisible()
+    await sibling.keyboard.press('Escape')
+    await expect(otherPrompt).toHaveCount(0)
+    await sibling.getByPlaceholder('Player 1').fill('Jo')
+    await button('Show word').click()
+    await expect(page.locator('.secret')).toHaveText(word)
+    await expect(page.getByRole('timer')).toBeVisible()
+    await button('Leave game').click()
+    await page.getByRole('dialog').getByRole('button', { name: 'Leave game', exact: true }).click()
+    await expect(prompt).toBeVisible()
+    await button('Later').click()
+    await expect(prompt).toHaveCount(0)
+    await expect(button('Update now')).toBeVisible()
+    await expect(page.locator('body[data-release]')).toHaveCount(0)
+    expect(loads).toBe(1)
+
+    await page.evaluate(() => {
+      navigator.serviceWorker.addEventListener(
+        'controllerchange',
+        () => sessionStorage.setItem('test-controller-changed', 'yes'),
+        { once: true },
+      )
+    })
+    await Promise.all([page.waitForEvent('load'), button('Update now').click()])
+    await expect(page.locator('body')).toHaveAttribute('data-release', 'second')
+    await expect(button('Start game')).toBeVisible()
+    expect(
+      await page.evaluate(async () => {
+        const registration = await navigator.serviceWorker.ready
+        return (
+          sessionStorage.getItem('test-controller-changed') === 'yes' &&
+          registration.active === navigator.serviceWorker.controller &&
+          !registration.waiting
+        )
+      }),
+    ).toBe(true)
+    await expect(prompt).toHaveCount(0)
+    await expect(button('Update now')).toHaveCount(0)
+    expect(loads).toBe(2)
+    await expect(sibling.getByPlaceholder('Player 1')).toHaveValue('Jo')
+    await expect(otherPrompt).toHaveCount(0)
+    await expect(sibling.getByRole('button', { name: 'Update now' })).toBeVisible()
+    await sibling.close()
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()))
+  }
 })

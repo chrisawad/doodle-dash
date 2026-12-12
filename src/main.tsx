@@ -16,6 +16,7 @@ import { Brand, Doodles } from './Art.tsx'
 import { Match } from './Match.tsx'
 import { Setup, Waiting } from './Setup.tsx'
 import { Help, Install, Modal, TV } from './Panels.tsx'
+import { UpdatePrompt } from './UpdatePrompt.tsx'
 import { useSession, restore, leave, clearError, retryRoom } from './session.ts'
 import { Invite, TvInvite, CastInvite } from './Invite.tsx'
 import { castActive, onCast } from './cast.ts'
@@ -35,6 +36,7 @@ function App() {
   const [overlay, show] = useState<Overlay>(null)
   const [sound, setSound] = useState(soundOn)
   const [installed, setInstalled] = useState(isInstalled)
+  const [installing, setInstalling] = useState(false)
   const [full, setFull] = useState(false)
   const heading = useRef<HTMLHeadingElement>(null)
   const casting = useSyncExternalStore(onCast, castActive)
@@ -187,12 +189,29 @@ function App() {
         )}
         {watching && !drawing && <TvInvite />}
         {casting && typeof seat === 'number' && <CastInvite code={code} />}
+        <UpdatePrompt
+          enabled={
+            !inGame &&
+            status === 'idle' &&
+            !active &&
+            mode !== 'watch' &&
+            tvStatus !== 'connecting' &&
+            tvStatus !== 'reconnecting' &&
+            !overlay &&
+            !installing
+          }
+        />
         {!installed && !inGame && (
           <button
             type="button"
             className="install text-action"
             onClick={async () => {
-              if (!(await promptInstall())) show('install')
+              setInstalling(true)
+              try {
+                if (!(await promptInstall())) show('install')
+              } finally {
+                setInstalling(false)
+              }
             }}
           >
             <Download />

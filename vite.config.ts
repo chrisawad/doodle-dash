@@ -6,6 +6,9 @@ const base = process.env.VITE_BASE_PATH || '/'
 
 export default defineConfig({
   base,
+  // An update in another tab can retire the old offline cache. Keep the
+  // multiplayer code available to players who chose to update later.
+  build: { rollupOptions: { output: { inlineDynamicImports: process.env.VITE_STATIC === 'true' } } },
   server: {
     port: 5173,
     proxy: {

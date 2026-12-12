@@ -14,6 +14,10 @@ An installable drawing and guessing game for two people on one phone or groups o
 - A correct guess earns the guesser 100 plus the whole seconds still displayed. The artist earns 50. A guess with 23 seconds left earns 123 and 50 respectively. This rewards quick guesses while giving the artist a reason to make the drawing clear. A timeout earns neither player any points.
 - Draw with a finger, mouse or pen. With a keyboard, focus the canvas and press Space to lower or lift the pen. Move with the arrow keys and hold Shift for larger steps. Use the toolbar arrow keys to pick a color or tool.
 
+## Updates
+
+When a new version has downloaded, **Update available** appears on the setup screen. Choose **Update now** to reload this tab, or **Later** to keep playing. An **Update now** button stays on the setup screen. The prompt waits until you leave a game or disconnect a TV. Closing all copies of the game can also let the browser finish updating automatically.
+
 ## GitHub Pages
 
 This site is built by the workflow in `.github/workflows/pages.yml`. In the repository’s **Settings → Pages**, select **GitHub Actions** as the publishing source. A push to `main` or a manual run of **Deploy Doodle Dash to GitHub Pages** installs pinned dependencies, tests the game, builds the PWA, verifies the production files in Chromium and deploys only `dist/`. The workflow obtains the path from GitHub Pages, so invite links, the service worker and the manifest stay within the project site.
