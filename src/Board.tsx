@@ -5,14 +5,22 @@ import { paintStroke } from './paint.ts'
 import './board.css'
 
 const colors = [
-  ['Black', '#202031'],
+  ['Black', '#202031', 'white'],
   ['Red', '#f13846'],
   ['Orange', '#ff8224'],
   ['Yellow', '#ffda31'],
   ['Green', '#15ac65'],
-  ['Blue', '#2268ff'],
-  ['Purple', '#843fde'],
+  ['Blue', '#2268ff', 'white'],
+  ['Purple', '#843fde', 'white'],
   ['Pink', '#ff68b4'],
+  ['Gray', '#8d94a6'],
+  ['Brown', '#8c4b28', 'white'],
+  ['Tan', '#db9e5e'],
+  ['Peach', '#ffccaf'],
+  ['Lime', '#a3dc30'],
+  ['Teal', '#00aaa3'],
+  ['Sky blue', '#60caff'],
+  ['Lavender', '#c09afa'],
 ] as const
 const sizes = [
   ['Thin', 6],
@@ -274,7 +282,7 @@ export default function Board({ strokes, editable, onInk }: Props) {
         {...{ focusgroup: 'toolbar wrap' }}
       >
         <div className="ink-colors" role="group" aria-label="Ink color">
-          {colors.map(([name, hex], i) => (
+          {colors.map(([name, hex, checkColor], i) => (
             <button
               key={hex}
               type="button"
@@ -286,7 +294,7 @@ export default function Board({ strokes, editable, onInk }: Props) {
                 setErasing(false)
               }}
             >
-              <span style={{ backgroundColor: hex }}>
+              <span style={{ backgroundColor: hex, color: checkColor }}>
                 {!erasing && color === i && <Check size={18} strokeWidth={4} aria-hidden="true" />}
               </span>
             </button>

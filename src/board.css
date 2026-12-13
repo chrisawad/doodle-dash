@@ -116,29 +116,27 @@
 }
 
 .ink-toolbar .ink-colors {
+  display: grid;
+  grid-template-columns: repeat(8, minmax(0, 1fr));
   grid-column: 1 / -1;
   justify-self: center;
   inline-size: min(100%, 400px);
-  justify-content: space-around;
 }
 
 .ink-colors button {
+  min-inline-size: min(100%, 44px);
+  grid-template-columns: minmax(0, 1fr);
   border-radius: 50%;
 }
 
 .ink-colors span {
   display: grid;
   place-items: center;
-  inline-size: 32px;
+  inline-size: min(32px, 100% - 9px);
   aspect-ratio: 1;
   border-radius: 50%;
   border: 2px solid var(--ink, #202031);
-  color: white;
   forced-color-adjust: none;
-}
-
-.ink-colors button:is(:nth-child(2), :nth-child(3), :nth-child(4), :nth-child(5), :nth-child(8)) span {
-  color: #202031;
 }
 
 .ink-colors button[aria-pressed='true'] span {
@@ -185,6 +183,7 @@
 }
 
 .ink-hint {
+  pointer-events: none;
   inset: auto;
   position-area: block-end;
   position-try-fallbacks: flip-block, flip-inline;
@@ -216,25 +215,15 @@
 }
 
 @container ink (inline-size < 352px) {
+  /* Borrow the page gutters for wider targets on narrow phones. */
   .ink-toolbar .ink-colors {
-    inline-size: 176px;
+    inline-size: min(352px, 100% + 24px);
   }
 }
 
-@container ink (inline-size >= 648px) {
+@container ink (inline-size >= 512px) {
   .ink-toolbar {
-    grid-template-columns: minmax(352px, 400px) 132px 132px;
-    justify-content: center;
-  }
-  .ink-toolbar .ink-colors {
-    grid-column: 1;
-  }
-}
-
-@container ink (312px <= inline-size < 352px) {
-  .ink-toolbar {
-    grid-template-columns: 176px 132px;
-    gap: 8px 4px;
+    grid-template-columns: minmax(352px, 400px) 132px;
     justify-content: center;
   }
   .ink-toolbar .ink-colors {

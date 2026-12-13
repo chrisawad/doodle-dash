@@ -1125,7 +1125,35 @@ test('a pinch and an interrupted stroke leave touch drawing usable through hando
   await drawByTouch()
 })
 
-test('landscape phones keep the drawing area, clock and spoken guess control within reach', async ({
+test('selecting Brown leaves the eraser, paints the swatch color and supports undo', async ({ page }) => {
+  await page.goto(root)
+  await page.locator('label[for=fun]').click()
+  await page.locator('label[for=timed]').click()
+  await press(page, 'Start game')
+  await pick(page)
+  const colors = page.getByRole('group', { name: 'Ink color' })
+  const eraser = page.getByRole('button', { name: 'Eraser' })
+  const brown = colors.getByRole('button', { name: 'Brown', exact: true })
+  const swatch = await brown.locator('span').evaluate((el) => getComputedStyle(el).backgroundColor)
+  const pixel = () => page.locator('canvas').evaluate((canvas: HTMLCanvasElement) => {
+    const [r, g, b] = canvas.getContext('2d')!.getImageData(canvas.width / 2, canvas.height / 2, 1, 1).data
+    return `rgb(${r}, ${g}, ${b})`
+  })
+  await eraser.click()
+  await expect(eraser).toHaveAttribute('aria-pressed', 'true')
+  await expect(colors.getByRole('button', { pressed: true })).toHaveCount(0)
+  await brown.click()
+  await expect(eraser).toHaveAttribute('aria-pressed', 'false')
+  await expect(colors.getByRole('button', { pressed: true })).toHaveAccessibleName('Brown')
+  await press(page, 'Drawing area')
+  await expect.poll(pixel).toBe(swatch)
+  await press(page, 'Undo')
+  await expect.poll(pixel).toBe('rgb(255, 255, 255)')
+  await draw(page)
+  await expect(colors.getByRole('button', { pressed: true })).toHaveAccessibleName('Red')
+})
+
+test('phones and desktop keep two rows of eight colors, canvas and controls within reach', async ({
   page,
 }) => {
   await page.goto(root)
@@ -1133,15 +1161,31 @@ test('landscape phones keep the drawing area, clock and spoken guess control wit
   await page.getByPlaceholder('Player 2').fill('Sam')
   await press(page, 'Start game')
   await pick(page)
+  const colors = page.getByRole('group', { name: 'Ink color' }).getByRole('button')
+  await expect(colors).toHaveCount(16)
   for (const [width, height] of [
     [844, 390],
+    [568, 320],
     [640, 360],
     [932, 430],
     [1366, 768],
     [320, 640],
+    [320, 568],
+    [360, 740],
     [390, 844],
   ]) {
     await page.setViewportSize({ width, height })
+    const rows = await colors.evaluateAll((buttons) => {
+      const grid = new Map<number, Set<number>>()
+      for (const button of buttons) {
+        const { x, y } = button.getBoundingClientRect()
+        if (!grid.has(y)) grid.set(y, new Set())
+        grid.get(y)!.add(x)
+      }
+      return [...grid.values()].map((row) => row.size)
+    })
+    expect(rows, `${width}×${height}`).toEqual([8, 8])
+    await expect(page.getByRole('toolbar', { name: 'Drawing tools' })).toBeInViewport({ ratio: 0.95 })
     await expect(page.getByRole('timer')).toBeInViewport()
     const controls = page.locator('.secret')
     const rect = await controls.boundingBox()

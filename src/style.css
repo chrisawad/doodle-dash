@@ -1942,12 +1942,9 @@
   }
   .drawing:not(.tv-mode) .ink-toolbar {
     grid-column: var(--tools-column);
+    inline-size: 100%;
     gap: 5px 12px;
     margin-block: 0 5px;
-  }
-  .drawing:not(.tv-mode) .ink-toolbar .ink-colors {
-    justify-content: center;
-    max-width: 100%;
   }
   .drawing:not(.tv-mode) .game-row {
     gap: 6px;
@@ -1969,19 +1966,23 @@
     grid-row: 7;
   }
 }
-@media (orientation: landscape) and (min-width: 540px) and (max-width: 850px) {
-  .drawing:not(.tv-mode) .ink-toolbar .ink-colors {
-    max-width: 176px;
+@media (orientation: portrait) and (max-height: 670px) {
+  .drawing:not(.tv-mode) .utility {
+    margin-block-end: 9px;
+  }
+  .drawing:not(.tv-mode) .play-area {
+    gap: 6px;
+  }
+  .drawing:not(.tv-mode) .ink-toolbar {
+    margin-block: 8px 4px;
   }
 }
 @media (min-width: 540px) and (max-height: 430px) {
   .drawing:not(.tv-mode) .play-area {
     gap: 7px 12px;
   }
-  .drawing:not(.tv-mode) .scores {
-    grid-column: 1 / -1;
-  }
-  .drawing:not(.tv-mode) .round-tag {
+  .drawing:not(.tv-mode) .scores,
+  .drawing:not(.tv-mode) .play-area:not(.casual) .round-tag {
     grid-column: 1 / -1;
   }
   .drawing:not(.tv-mode) .ink-frame {
@@ -1994,6 +1995,9 @@
   }
   .drawing:not(.tv-mode) .play-area {
     gap: 6px 12px;
+  }
+  .drawing:not(.tv-mode) .play-area.casual {
+    row-gap: 4px;
   }
   .drawing:not(.tv-mode) .instruction {
     font-size: 0.875rem;
