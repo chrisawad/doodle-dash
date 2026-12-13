@@ -10,6 +10,7 @@ import type { Request } from '../src/protocol.ts'
 type Display = Extract<Request, { type: 'publish' | 'ink' }> & { qr?: string }
 type Sender = Window & { DoodleCast: typeof import('../src/cast.ts') }
 type Receiver = Window & {
+  tones: OscillatorNode[]
   touchOptimized: boolean
   deliver(namespace: string, data: object, senderId?: string): void
   disconnect(senderId: string): void
@@ -39,6 +40,15 @@ test('registered Cast receiver works from static files without a room or video s
   // The TV may keep receiving messages even when its animation frames stall.
   await tv.addInitScript(() => {
     window.requestAnimationFrame = () => 1
+    const receiver = window as unknown as Receiver
+    receiver.tones = []
+    window.AudioContext = class extends AudioContext {
+      override createOscillator() {
+        const tone = super.createOscillator()
+        receiver.tones.push(tone)
+        return tone
+      }
+    }
   })
   await tv.route(
     'https://www.gstatic.com/cast/sdk/libs/caf_receiver/v3/cast_receiver_framework.js',
@@ -131,6 +141,28 @@ test('registered Cast receiver works from static files without a room or video s
 
   const send = (message: Display) =>
     page.evaluate((data) => (window as unknown as Sender).DoodleCast.sendDisplay(data), message)
+  // Unlock audio in ordinary Chromium and inspect actual Web Audio nodes.
+  await tv.mouse.click(2, 2)
+  const toneFrequencies = () => tv.evaluate(() =>
+    (window as unknown as Receiver).tones.map((tone) => tone.frequency.value),
+  )
+  await tv.evaluate((ns) => {
+    const receiver = window as unknown as Receiver
+    receiver.deliver(ns, { type: 'sound', notes: [660], duration: 0.09 }, 'another-phone')
+    receiver.deliver(ns, { type: 'sound', notes: [440], duration: 20 })
+    receiver.deliver(ns, { type: 'sound', notes: ['private'], duration: 0.09 })
+  }, ns)
+  expect(await toneFrequencies()).toEqual([])
+  await page.evaluate(() => (window as unknown as Sender).DoodleCast.sendCastSound([440, 660], 0.09))
+  await expect.poll(toneFrequencies).toEqual([440, 660])
+  const audioStatus = await tv.evaluate((ns) => {
+    const receiver = window as unknown as Receiver
+    receiver.deliver(ns, { type: 'getDisplayStatus', requestId: 10, includeAudio: true })
+    return receiver.replies.at(-1)
+  }, ns)
+  expect(audioStatus).toMatchObject({ data: { audioRunning: true, scheduledNotes: 2 } })
+  await page.evaluate(() => (window as unknown as Sender).DoodleCast.sendCastSound([], 0))
+  expect(JSON.parse(messages.at(-1)!)).toEqual({ type: 'sound', notes: [], duration: 0 })
   const game = createGame(['Ada', 'Maya'], 'medium')
   applyAction(game, { type: 'ready' })
   // Even if a caller passes its private game, choices and deck must stay off the wire.
@@ -419,6 +451,8 @@ test('registered Cast receiver works from static files without a room or video s
   await expect(image).toBeVisible()
   await invite.tap()
   await disconnect()
+  await deliver({ type: 'sound', notes: [520], duration: 0.09 })
+  expect(await toneFrequencies()).toEqual([440, 660])
   await expect(tv.locator('#invite')).toHaveAttribute('aria-pressed', 'false')
   await expect(image).not.toHaveAttribute('src')
   await expect(tv.locator('#code')).toBeEmpty()

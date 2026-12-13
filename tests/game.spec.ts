@@ -706,3 +706,45 @@ test('landscape phones keep the drawing area, clock and spoken guess control wit
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width)
   }
 })
+
+test('landscape drawing starts on the right and remembers a mid-turn switch without losing ink', async ({
+  page,
+}) => {
+  const dialog = page.getByRole('dialog', { name: 'Settings' })
+  const canvas = page.locator('canvas')
+  const toolbar = page.getByRole('toolbar', { name: 'Drawing tools' })
+  async function expectLayout(width: number, height: number, side: 'right' | 'left' | 'stacked') {
+    await page.setViewportSize({ width, height })
+    await expect(canvas).toBeInViewport()
+    await expect(toolbar).toBeInViewport()
+    const board = (await canvas.boundingBox())!
+    const tools = (await toolbar.boundingBox())!
+    if (side === 'right') expect(board.x).toBeGreaterThan(tools.x + tools.width)
+    else if (side === 'left') expect(tools.x).toBeGreaterThan(board.x + board.width)
+    else expect(tools.y).toBeGreaterThan(board.y + board.height)
+  }
+
+  await page.goto(root)
+  await press(page, 'Settings')
+  await expect(dialog.getByRole('radio', { name: 'Right' })).toBeChecked()
+  await press(page, 'Close')
+  await page.getByPlaceholder('Player 1').fill('Alex')
+  await page.getByPlaceholder('Player 2').fill('Sam')
+  await press(page, 'Start game')
+  await pick(page)
+  await expectLayout(1024, 768, 'right')
+  await expectLayout(844, 390, 'right')
+  await draw(page)
+  await press(page, 'Settings')
+  await dialog.locator('label').filter({ hasText: 'Left' }).click()
+  await expect(dialog.getByRole('radio', { name: 'Left' })).toBeChecked()
+  await press(page, 'Close')
+  await expectLayout(844, 390, 'left')
+  await expect.poll(() => marked(page)).toBe(true)
+  await savedDrawing(page, 'local')
+  await page.reload()
+  await expectLayout(1024, 768, 'left')
+  await expectLayout(390, 844, 'stacked')
+  await expectLayout(844, 390, 'left')
+  await expect.poll(() => marked(page)).toBe(true)
+})

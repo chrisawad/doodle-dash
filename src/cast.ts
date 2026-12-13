@@ -77,6 +77,17 @@ export function onCast(cb: () => void) {
   }
 }
 
+// Sound effects are short-lived. Never queue them behind a board snapshot,
+// cancel an ink correction or stop a working display if an effect is lost.
+export async function sendCastSound(notes: number[], duration: number) {
+  if (!display) return
+  try {
+    await display.sendMessage(namespace, { type: 'sound', notes, duration })
+  } catch {
+    // The next cue can still play.
+  }
+}
+
 export function sendDisplay(message: DisplayMessage, strokes?: Stroke[]): void {
   const session = display
   if (!session) return

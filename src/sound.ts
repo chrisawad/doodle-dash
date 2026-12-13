@@ -1,3 +1,5 @@
+import { sendCastSound } from './cast.ts'
+
 let audio: AudioContext | undefined
 let muted = false
 try {
@@ -13,7 +15,10 @@ export function enableAudio() {
   }
 }
 export function play(notes: number[], duration = 0.09) {
-  if (muted || !audio || audio.state !== 'running') return
+  if (muted) return
+  // Only game notes are shared. Spoken clues are private to the artist.
+  void sendCastSound(notes, duration)
+  if (!audio || audio.state !== 'running') return
   const ctx = audio
   notes.forEach((hz, i) => {
     const start = ctx.currentTime + i * duration
@@ -30,6 +35,11 @@ export function play(notes: number[], duration = 0.09) {
 }
 export function toggleAudio() {
   muted = !muted
+  if (muted) {
+    void sendCastSound([], 0)
+    if (audio) void audio.close().catch(() => {})
+    audio = undefined
+  }
   try {
     localStorage.setItem('dd-sound', muted ? 'off' : 'on')
   } catch {

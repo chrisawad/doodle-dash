@@ -11,12 +11,13 @@ import {
   Maximize2,
   Minimize2,
   QrCode,
+  Settings,
 } from 'lucide-react'
 import { Brand, Doodles } from './Art.tsx'
 import { Match } from './Match.tsx'
 import { KidsPreference } from './Kids.tsx'
 import { Setup, Waiting } from './Setup.tsx'
-import { Help, Install, Modal, TV } from './Panels.tsx'
+import { Help, Install, Modal, SettingsPanel, TV, type DrawingSide } from './Panels.tsx'
 import { UpdatePrompt } from './UpdatePrompt.tsx'
 import { useSession, restore, leave, clearError, retryRoom } from './session.ts'
 import { Invite, TvInvite, CastInvite } from './Invite.tsx'
@@ -30,13 +31,32 @@ import './kids.css'
 const query = new URLSearchParams(location.search)
 restore(query)
 
-type Overlay = 'help' | 'tv' | 'exit' | 'install' | 'invite' | null
+type Overlay = 'help' | 'tv' | 'exit' | 'install' | 'invite' | 'settings' | null
 type Mode = 'local' | 'create' | 'join' | 'watch'
+
+function savedDrawingSide(): DrawingSide {
+  try {
+    if (localStorage.getItem('dd-drawing-side') === 'left') return 'left'
+  } catch {
+    // Preferences still work in memory if storage is unavailable.
+  }
+  return 'right'
+}
+
 function App() {
   const { game, seat, viewers, status, tvStatus, error, players, code, invite } = useSession()
   const [mode, select] = useState<Mode>(query.has('tv') ? 'watch' : query.has('join') ? 'join' : 'local')
   const [overlay, show] = useState<Overlay>(null)
   const [sound, setSound] = useState(soundOn)
+  const [side, setSide] = useState(savedDrawingSide)
+  function changeSide(value: DrawingSide) {
+    setSide(value)
+    try {
+      localStorage.setItem('dd-drawing-side', value)
+    } catch {
+      // Keep the choice for this tab.
+    }
+  }
   const [installed, setInstalled] = useState(isInstalled)
   const [installing, setInstalling] = useState(false)
   const [full, setFull] = useState(false)
@@ -68,6 +88,7 @@ function App() {
   const close = () => show(null)
   return (
     <div
+      data-drawing-side={watching ? undefined : side}
       className={
         'app' + (inGame ? ' playing' : '') + (drawing ? ' drawing' : '') + (watching ? ' tv-mode' : '')
       }
@@ -131,6 +152,18 @@ function App() {
           >
             {sound ? <Volume2 /> : <VolumeX />}
           </button>
+          {!watching && (
+            <button
+              type="button"
+              className="top-btn round"
+              onClick={() => show('settings')}
+              aria-label="Settings"
+              aria-haspopup="dialog"
+              title="Settings"
+            >
+              <Settings />
+            </button>
+          )}
           {!watching && (
             <button type="button" className="top-btn" onClick={() => show('help')} aria-label="Scoring and how to play">
               <CircleHelp />
@@ -233,6 +266,7 @@ function App() {
         />
       )}
       {overlay === 'help' && <Help close={close} />}
+      {overlay === 'settings' && <SettingsPanel side={side} change={changeSide} close={close} />}
       {overlay === 'install' && <Install close={close} />}
       {overlay === 'exit' && (
         <Modal title="Leave this game?" close={close}>

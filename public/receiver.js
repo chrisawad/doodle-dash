@@ -271,6 +271,72 @@
     }
   }
 
+  // Only short game tones cross the Cast channel. Speech stays on the phone.
+  let audio = null
+  let cue = 0
+  let scheduledNotes = 0
+  const playing = new Set()
+  // On touch displays that require a local gesture, a tap can unlock later cues.
+  function unlockAudio() {
+    if (audio && audio.state === 'suspended') audio.resume().catch(() => {})
+  }
+  document.addEventListener('click', unlockAudio)
+  document.addEventListener('keydown', unlockAudio)
+
+  function silence() {
+    cue++
+    for (const tone of playing) {
+      try {
+        tone.disconnect()
+        tone.stop()
+      } catch {
+        // The output may already be closed.
+      }
+    }
+    playing.clear()
+  }
+
+  async function sound({ notes, duration }) {
+    if (!Array.isArray(notes) || notes.length > 6) return
+    if (!notes.length) return silence()
+    if (!Number.isFinite(duration) || duration < 0.05 || duration > 0.14 ||
+      !notes.every((hz) => Number.isFinite(hz) && hz >= 100 && hz <= 2000) ||
+      playing.size + notes.length > 12 || !window.AudioContext) return
+    const ticket = ++cue
+    const received = performance.now()
+    try {
+      if (!audio || audio.state === 'closed') {
+        audio = new AudioContext()
+        audio.onstatechange = () => {
+          if (audio.state !== 'running') silence()
+        }
+      }
+      // A receiver can defer resume until a gesture. Never replay queued
+      // countdown ticks or a muted game's celebration when it wakes up.
+      if (audio.state === 'suspended') await audio.resume()
+      if (ticket !== cue || audio.state !== 'running' || performance.now() - received > 350) return
+      const now = audio.currentTime
+      notes.forEach((hz, i) => {
+        const start = now + i * duration
+        const tone = audio.createOscillator()
+        const gain = audio.createGain()
+        tone.frequency.value = hz
+        gain.gain.setValueAtTime(0.001, start)
+        gain.gain.exponentialRampToValueAtTime(0.075, start + 0.01)
+        gain.gain.exponentialRampToValueAtTime(0.001, start + duration + 0.045)
+        tone.connect(gain).connect(audio.destination)
+        tone.onended = () => playing.delete(tone)
+        playing.add(tone)
+        tone.start(start)
+        tone.stop(start + duration + 0.05)
+        scheduledNotes++
+      })
+    } catch {
+      // A missing or blocked audio output must never interrupt the board.
+      if (ticket === cue) silence()
+    }
+  }
+
   const framework = window.cast && window.cast.framework
   if (!framework || !framework.CastReceiverContext) {
     prompt.textContent = 'Open Doodle Dash on your phone and choose Cast to TV.'
@@ -289,6 +355,10 @@
       context.sendCustomMessage(namespace, senderId, {
         type: 'displayStatus',
         requestId,
+        ...(data.includeAudio === true && {
+          audioRunning: !!audio && audio.state === 'running',
+          scheduledNotes,
+        }),
         boardVisible: board.style.display !== 'none',
         inkVisible: hasVisibleInk(),
         strokeCount: board.childElementCount,
@@ -317,6 +387,7 @@
     }
     if (data && (data.type === 'hello' || data.type === 'publish')) sender = senderId
     if (data && data.type === 'publish') publish(data)
+    else if (data && data.type === 'sound' && sender && senderId === sender) void sound(data)
     else if (data && data.type === 'ink') applyInk(data.ink)
     else if (data && data.type === 'board' && drawing && validBoard(data.strokes)) replaceBoard(data.strokes)
   })
@@ -325,6 +396,8 @@
     if (senderId === sender) {
       sender = null
       buffer = null
+      silence()
+      scheduledNotes = 0
       publish({ game: null, strokes: [] })
     }
     if (context.getSenders().length === 0) context.stop()

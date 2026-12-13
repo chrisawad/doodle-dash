@@ -74,17 +74,26 @@
   }
 }
 @media (max-width: 745px) {
+  .drawing:not(.tv-mode) .utility:not(.with-qr) + main > h1 {
+    max-width: calc(100% - 307px);
+    left: calc(50% - 26px);
+  }
   .drawing .with-qr + main > h1 {
-    max-width: calc(100% - 310px);
-    left: calc(50% + 35px);
+    max-width: calc(100% - 372px);
+    left: calc(50% + 8px);
     top: max(25px, calc(env(safe-area-inset-top) + 8px));
   }
 }
-@media (max-width: 399px) {
+@media (max-width: 437px) {
   .drawing .with-qr + main > h1 {
     width: 1px;
     height: 1px;
     overflow: hidden;
+  }
+}
+@media (orientation: landscape) and (min-width: 540px) and (max-width: 745px) {
+  .drawing .with-qr + main > h1 {
+    top: max(10px, env(safe-area-inset-top));
   }
 }
 @media (max-width: 840px), (max-height: 540px) {
@@ -108,6 +117,17 @@
   }
 }
 @media (max-width: 355px) {
+  .drawing:not(.tv-mode) .utility + main > h1 {
+    clip-path: inset(50%);
+    height: 1px;
+  }
+  .utility.with-qr,
+  .utility.with-qr .tools {
+    gap: 4px;
+  }
+  .app:not(.playing) .utility .cast {
+    padding-inline: 6px;
+  }
   .utility.with-qr .qr-button {
     min-width: 45px;
   }

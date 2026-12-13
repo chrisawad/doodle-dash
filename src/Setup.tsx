@@ -280,7 +280,7 @@ export function Setup({ mode, onMode }: { mode: Mode; onMode: (mode: Mode) => vo
           <legend>{local ? 'Players' : nameLabel}</legend>
           {publicGame && (
             <p className="public-hint" id="public-hint">
-              Use a nickname. Other players can see it, your drawings and your guesses.
+              Other players see your nickname, drawings and guesses.
             </p>
           )}
           <div className="names">
@@ -440,7 +440,7 @@ export function Setup({ mode, onMode }: { mode: Mode; onMode: (mode: Mode) => vo
       )}
       {publicGame && (
         <p className="public-match">
-          We’ll match your difficulty, rounds and timer. If no one’s waiting, we’ll open a game for you.
+          We’ll match your difficulty, rounds and timer or open a game for you.
         </p>
       )}
       {error && (
