@@ -54,7 +54,7 @@ async function simulateChannel(context: BrowserContext) {
 }
 
 // Replace the PeerServer rendezvous. These test peers share a machine, so skip STUN.
-export async function peerRelay(context: BrowserContext) {
+export async function peerRelay(context: BrowserContext, lobbyOpenDelay = 30) {
   if (process.env.SIMULATE_RTC === '1') await simulateChannel(context)
   else
     await context.addInitScript({
@@ -65,11 +65,20 @@ export async function peerRelay(context: BrowserContext) {
       }
     };`,
     })
+  const owned = new Map<string, WebSocketRoute>()
+  function release(id: string, socket: WebSocketRoute) {
+    if (signals.get(id) === socket) signals.delete(id)
+    if (owned.get(id) === socket) owned.delete(id)
+  }
+  context.once('close', () => {
+    for (const [id, socket] of owned) release(id, socket)
+  })
   await context.routeWebSocket(/^wss:\/\/0\.peerjs\.com(:443)?\//, (socket) => {
     const id = new URL(socket.url()).searchParams.get('id')!
     if (signals.has(id)) return socket.send(JSON.stringify({ type: 'ID-TAKEN' }))
     signals.set(id, socket)
-    socket.onClose(() => signals.delete(id))
+    owned.set(id, socket)
+    socket.onClose(() => release(id, socket))
     socket.onMessage((raw) => {
       const frame = JSON.parse(raw.toString())
       if (!frame.dst) return
@@ -77,7 +86,10 @@ export async function peerRelay(context: BrowserContext) {
       if (destination) destination.send(JSON.stringify({ ...frame, src: id }))
       else socket.send(JSON.stringify({ type: 'EXPIRE', src: frame.dst }))
     })
-    setTimeout(() => socket.send(JSON.stringify({ type: 'OPEN' })), 30)
+    const delay = id.includes('-lobby-') && /-\d$/.test(id) ? lobbyOpenDelay : 30
+    setTimeout(() => {
+      if (owned.get(id) === socket) socket.send(JSON.stringify({ type: 'OPEN' }))
+    }, delay)
   })
 }
 

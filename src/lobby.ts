@@ -22,7 +22,7 @@ export function advertise(
   code: string,
   ready: () => void,
   failed: (message: string) => void,
-  race?: { vacant: ReadonlySet<string>; retry: () => void },
+  race?: { contested: Set<string>; retry: () => void },
 ) {
   const prefix = lobbyId(settings)
   let peer: Peer | undefined
@@ -57,15 +57,24 @@ export function advertise(
         const expiry = window.setTimeout(() => channel.close(), 8000)
         channel.on('close', () => clearTimeout(expiry))
         channel.on('error', () => channel.close())
+        // The signaling service can route a connection to our ID before
+        // acknowledging it. Do not expose the code until ready() has opened
+        // the game itself, even when the data channel opens first.
+        const offer = () => {
+          if (active() && channel.open) channel.send(code)
+        }
         channel.on('open', () => {
-          if (active()) channel.send(code)
+          if (candidate.open) offer()
+          else candidate.once('open', offer)
         })
       })
       candidate.on('error', (error) => {
         if (!active()) return
         if (error.type === 'unavailable-id') {
-          // Two phones found the same empty slot. The loser joins the winner.
-          if (race?.vacant.has(id)) {
+          // Retry a contested slot once even when an earlier probe stalled.
+          // Don't loop forever on an unreachable host or a rejected nickname.
+          if (race && !race.contested.has(id)) {
+            race.contested.add(id)
             stop()
             return race.retry()
           }
@@ -90,7 +99,7 @@ export function advertise(
 export function findPublic(
   settings: Settings,
   found: (code: string) => void,
-  empty: (vacant: ReadonlySet<string>) => void,
+  empty: () => void,
   failed: (message: string) => void,
   excluded: readonly string[] = [],
 ) {
@@ -99,7 +108,6 @@ export function findPublic(
   let stopped = false
   const timers: number[] = []
   const missed = new Set<string>()
-  const vacant = new Set<string>()
   function stop() {
     stopped = true
     for (const timer of timers) clearTimeout(timer)
@@ -113,7 +121,7 @@ export function findPublic(
   function noMatch() {
     if (stopped) return
     stop()
-    empty(vacant)
+    empty()
   }
   function skip(id: string) {
     missed.add(id)
@@ -147,17 +155,14 @@ export function findPublic(
         if (error.type === 'peer-unavailable') {
           // Multiple ICE candidates can each trigger an EXPIRE for one slot.
           const id = error.message.split(' ').at(-1)
-          if (id?.startsWith(prefix)) {
-            vacant.add(id)
-            skip(id)
-          }
+          if (id?.startsWith(prefix)) skip(id)
         } else if (error.type !== 'webrtc') fail(offline)
       })
       peer.on('open', () => {
         clearTimeout(timer)
         // Usually slot zero answers before any other channel is needed.
         for (let i = 0; i < slots; i++) timers.push(window.setTimeout(() => probe(prefix + i), i * 125))
-        timers.push(window.setTimeout(noMatch, 7000))
+        timers.push(window.setTimeout(noMatch, 5500))
       })
     } catch {
       fail(offline)

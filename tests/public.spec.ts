@@ -5,10 +5,10 @@ const root = pages ? process.env.VITE_BASE_PATH || '/doodle-dash/' : '/'
 const phone = { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true }
 test.use(phone)
 
-async function setup(page: Page) {
+async function setup(page: Page, lobbyOpenDelay = 30) {
   if (pages) {
     const { peerRelay } = await import('./peer.test.ts')
-    await peerRelay(page.context())
+    await peerRelay(page.context(), lobbyOpenDelay)
   }
   await page.goto(root)
   await page.getByText('2–8 phones', { exact: true }).click()
@@ -71,7 +71,7 @@ test('difficulty, rounds and turn length must each match a waiting game', async 
   )
   const players = [page, level, rounds, time]
   try {
-    await Promise.all(players.map(setup))
+    await Promise.all(players.map((p) => setup(p)))
     await Promise.all(players.map((p, i) => enterPublic(p, ['Fern', 'Rose', 'Ivy', 'Lily'][i])))
     await joinAndWait(page)
     await level.locator('label[for=medium]').click()
@@ -93,7 +93,8 @@ test('simultaneous public joins make one game even with different Kids preferenc
   test.setTimeout(45_000)
   const other = await browser.newPage({ ...phone, baseURL })
   try {
-    await Promise.all([setup(page), setup(other)])
+    // A second player can reach the listing before the first player gets OPEN.
+    await Promise.all([setup(page, 900), setup(other, 900)])
     await Promise.all([enterPublic(page, 'Leaf'), enterPublic(other, 'Snow')])
     await page.locator('label[for=kids]').click()
     await expect(page.locator('#kids')).toBeChecked()

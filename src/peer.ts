@@ -482,7 +482,8 @@ export function openPeer(request: Join, receive: Receiver, lost: () => void) {
   let retry: number | undefined
   let cancelLobby: (() => void) | undefined
   const tried: string[] = []
-  let vacant: ReadonlySet<string> | undefined
+  const contested = new Set<string>()
+  let openingPublic = false
   const timeout = window.setTimeout(() => {
     if (request.type === 'resume') disconnected()
     else fail('Couldn’t connect. Check your network and try again.')
@@ -515,7 +516,7 @@ export function openPeer(request: Join, receive: Receiver, lost: () => void) {
     if (closed || request.type !== 'joinPublic') return
     const problem = validateName(request.name) || validateOptions(request.difficulty, request.rounds, request.turnSeconds)
     if (problem) return fail(problem)
-    vacant = undefined
+    openingPublic = false
     const old = peer
     peer = undefined
     link = undefined
@@ -526,8 +527,8 @@ export function openPeer(request: Join, receive: Receiver, lost: () => void) {
         tried.push(code)
         dial()
       },
-      (slots) => {
-        vacant = slots
+      () => {
+        openingPublic = true
         dial()
       },
       fail,
@@ -538,7 +539,7 @@ export function openPeer(request: Join, receive: Receiver, lost: () => void) {
   function dial() {
     if (closed) return
     try {
-      const host = hostFor(request.type === 'joinPublic' && vacant
+      const host = hostFor(request.type === 'joinPublic' && openingPublic
         ? { ...request, type: 'create', public: true }
         : request)
       const code =
@@ -574,7 +575,7 @@ export function openPeer(request: Join, receive: Receiver, lost: () => void) {
             cancelLobby = advertise(host.setup, code, start, (message) => {
               if (ready || request.type === 'resume') disconnected()
               else fail(message)
-            }, vacant && { vacant, retry: search })
+            }, openingPublic ? { contested, retry: search } : undefined)
           } else start()
           return
         }
