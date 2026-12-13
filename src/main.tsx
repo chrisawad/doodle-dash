@@ -15,6 +15,7 @@ import {
 } from 'lucide-react'
 import { Brand, Doodles } from './Art.tsx'
 import { Match } from './Match.tsx'
+import { hasReplay } from './replay.ts'
 import { KidsPreference } from './Kids.tsx'
 import { Setup, Waiting, type SetupDraft } from './Setup.tsx'
 import { Help, Install, Modal, SettingsPanel, TV, type DrawingSide } from './Panels.tsx'
@@ -43,7 +44,7 @@ function savedDrawingSide(): DrawingSide {
 }
 
 function App() {
-  const { game, seat, viewers, status, tvStatus, error, players, code, invite } = useSession()
+  const { game, seat, strokes, viewers, status, tvStatus, error, players, code, invite } = useSession()
   const setup = useRef<() => SetupDraft>(null)
   const [draft, setDraft] = useState(castRestart?.draft)
   const [mode, select] = useState<SetupDraft['mode']>(
@@ -69,7 +70,7 @@ function App() {
   const watching = seat === 'tv'
   const inGame = !!game || seat !== null || status === 'reconnecting'
   const reconnecting = status === 'reconnecting'
-  const drawing = game?.phase === 'drawing' && !reconnecting
+  const drawing = !reconnecting && (game?.phase === 'drawing' || (watching && hasReplay(game, strokes)))
   const invitation = watching ? invite : typeof seat === 'number' ? code : ''
   const missing = game?.names.filter((_, i) => players[i] === false) ?? []
   const group = game && game.names.length + (game.queue?.length ?? 0) > 2

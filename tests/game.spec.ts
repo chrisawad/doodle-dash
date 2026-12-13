@@ -364,6 +364,8 @@ test('Just for fun shares ink with the TV, keeps prompts private and makes the t
       await expect(choices).toHaveCount(3)
       const words = await choices.allTextContents()
       await expect(tv.getByText('Choosing a secret word…')).toBeVisible()
+      await expect(page.locator('.art-replay')).toHaveCount(0)
+      await expect(tv.locator('.art-replay')).toHaveCount(action === 'Guessed it!' ? 0 : 1)
       for (const word of words) await expect(tv.getByText(word, { exact: true })).toHaveCount(0)
       await choices.first().click()
       await expect(tv.locator('canvas')).toBeVisible()
@@ -395,6 +397,94 @@ test('Just for fun shares ink with the TV, keeps prompts private and makes the t
   await page.clock.fastForward(151_000)
   await expect(page.getByText('Time’s up!')).toBeVisible()
   await expect(page.locator('.scores')).toHaveCount(0)
+})
+
+test('waiting players and TV see the drawing loop at 4× until the next word is picked', async ({
+  page: host,
+  browser,
+  baseURL,
+}) => {
+  await host.emulateMedia({ reducedMotion: 'reduce' })
+  await host.goto(root)
+  await host.getByText('2–8 phones').click()
+  await host.getByPlaceholder('Enter your name').fill('Ana')
+  await press(host, 'Create room')
+  const code = await host.locator('.room-code').innerText()
+  // Pages uses the host's clock. The Node server owns its own clock, so
+  // check reduced-motion playback on both viewers in that configuration.
+  const tv = await tvScreen(host, (screen) =>
+    pages ? screen.clock.install() : screen.emulateMedia({ reducedMotion: 'reduce' }),
+  )
+  const guest = await browser.newPage({ baseURL })
+  const replay = (view: Page) => view.locator('.art-replay canvas')
+  // Check the end of draw()'s red line, not just the first dot.
+  const complete = (view: Page) => replay(view).evaluate((canvas: HTMLCanvasElement) => {
+    const [r, g, b] = canvas.getContext('2d')!.getImageData(canvas.width * 0.7, canvas.height * 0.6, 1, 1).data
+    return r > 220 && g < 100 && b < 100
+  })
+  try {
+    await prepare(guest)
+    await guest.goto(root + '?join=' + code)
+    await guest.getByPlaceholder('Enter your name').fill('Ben')
+    await press(guest, 'Join game')
+    const start = Date.now()
+    if (pages) await host.clock.setFixedTime(new Date(start))
+    await pick(host)
+    await draw(host)
+    await expect.poll(() => marked(tv)).toBe(true)
+    if (pages) await host.clock.setFixedTime(new Date(start + 24_000))
+    await press(host, 'Guessed it!')
+    await expect(tv.locator('.result')).toBeVisible()
+    if (pages) await tv.clock.pauseAt(new Date(Date.now() + 2000))
+    await press(guest, 'Next turn')
+    for (const view of [host, tv]) await expect(replay(view)).toBeVisible()
+    await expect(guest.locator('.art-replay')).toHaveCount(0)
+    expect(await complete(host)).toBe(true)
+    // A 24-second turn runs for six seconds at 4×, then holds for 1.2 seconds.
+    if (pages) {
+      await tv.clock.runFor(5500)
+      expect(await marked(tv)).toBe(true)
+      expect(await complete(tv)).toBe(false)
+      await tv.clock.runFor(800)
+    }
+    expect(await complete(tv)).toBe(true)
+
+    await press(guest, 'I’m ready')
+    const choices = guest.locator('.choices > button')
+    await expect(choices).toHaveCount(3)
+    const words = await choices.allTextContents()
+    await expect(guest.locator('.art-replay')).toHaveCount(0)
+    await expect(host.locator('.choose .art-replay')).toBeVisible()
+    await expect(tv.locator('.replay-board .art-replay')).toBeVisible()
+    for (const [width, height] of [[320, 568], [640, 360], [844, 390], [390, 844]]) {
+      await host.setViewportSize({ width, height })
+      await expect(replay(host)).toBeInViewport({ ratio: 1 })
+      await expect(host.locator('.scores')).toBeInViewport({ ratio: 1 })
+    }
+    if (pages) await tv.clock.runFor(400)
+    for (const view of [host, tv]) {
+      await expect(replay(view)).toBeVisible()
+      expect(await complete(view)).toBe(true)
+      for (const word of words) await expect(view.getByText(word, { exact: true })).toHaveCount(0)
+    }
+    if (pages) {
+      await tv.clock.runFor(1300)
+      expect(await marked(tv)).toBe(true)
+      expect(await complete(tv)).toBe(false)
+      expect(await complete(host)).toBe(true)
+      await tv.clock.runFor(5500)
+      expect(await complete(tv)).toBe(true)
+      await tv.clock.resume()
+    }
+    await choices.first().click()
+    for (const view of [host, guest, tv]) {
+      await expect(view.getByRole('timer')).toBeVisible()
+      await expect(view.locator('.art-replay')).toHaveCount(0)
+      expect(await marked(view)).toBe(false)
+    }
+  } finally {
+    await Promise.all([guest.close(), tv.close()])
+  }
 })
 
 test('two phones sync with TV, resume, and credit both spoken and typed guesses', async ({

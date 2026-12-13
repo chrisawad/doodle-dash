@@ -80,14 +80,25 @@ test(
     // At least two further segments guarantee a frame following the stroke,
     // even if the first segment was almost complete when we added it.
     const sequence = (file: string) => Number(file.slice(1, -3))
-    let next = first
-    for (let i = 0; i < 25 && sequence(next) < sequence(first) + 2; i++) {
-      await delay(200)
-      next = (await (await fetch(playlist)).text()).match(/s\d+\.ts/g)!.at(-1)!
+    async function afterUpdate(before: string) {
+      let next = before
+      for (let i = 0; i < 25 && sequence(next) < sequence(before) + 2; i++) {
+        await delay(200)
+        next = (await (await fetch(playlist)).text()).match(/s\d+\.ts/g)!.at(-1)!
+      }
+      assert.ok(sequence(next) >= sequence(before) + 2)
+      return next
     }
-    assert.ok(sequence(next) >= sequence(first) + 2)
+    const next = await afterUpdate(first)
     const [r, g, b] = await pixel(next)
     assert.ok(r > 230 && g < 30 && b < 30)
+    // A centered first tap is visible throughout the replay, even at loop boundaries.
+    room.strokes.unshift({ color: '#0000ff', width: 60, points: [500, 375] })
+    applyAction(game, { type: 'solved' })
+    applyAction(game, { type: 'next' })
+    game.drawingMs = 60_000
+    const [rr, gg, bb] = await pixel(await afterUpdate(next))
+    assert.ok(bb > 230 && rr < 30 && gg < 30)
     active = false
     await delay(400)
     assert.equal((await fetch(playlist)).status, 404)

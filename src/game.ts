@@ -19,6 +19,8 @@ export type Game = {
   choices: string[]
   word: string
   deadline: number
+  drawingStartedAt?: number
+  drawingMs?: number
   correct: boolean
   earned: number[]
   deck?: string[]
@@ -195,6 +197,19 @@ export function dropPlayer(game: Game, index: number): void {
   }
 }
 
+// Time the art itself, excluding time spent reading results or picking a word.
+function finishDrawing(game: Game, now: number) {
+  if (game.deadline) {
+    const limit = turnDuration(game) * 1000
+    game.drawingMs = Math.max(0, limit - Math.max(0, game.deadline - now))
+  } else if (game.drawingStartedAt !== undefined) {
+    game.drawingMs = Math.max(0, now - game.drawingStartedAt)
+  }
+  delete game.drawingStartedAt
+  game.deadline = 0
+  game.phase = 'result'
+}
+
 // The caller authorizes the player. A false return always leaves state untouched.
 export function applyAction(game: Game, action: Action, now = Date.now(), from?: number): boolean {
   if (!action || !Number.isFinite(now)) return false
@@ -219,6 +234,8 @@ export function applyAction(game: Game, action: Action, now = Date.now(), from?:
       game.word = word
       game.choices = []
       const duration = turnDuration(game)
+      delete game.drawingMs
+      if (!duration) game.drawingStartedAt = now
       game.deadline = duration ? now + duration * 1000 : 0
       game.phase = 'drawing'
       return true
@@ -229,8 +246,7 @@ export function applyAction(game: Game, action: Action, now = Date.now(), from?:
         if (!expired && action.type !== 'solved' && action.type !== 'reveal') return false
         if (!expired && action.type === 'reveal') game.revealed = true
         game.correct = !expired && action.type === 'solved'
-        game.deadline = 0
-        game.phase = 'result'
+        finishDrawing(game, now)
         return true
       }
       // A late answer loses even if the timer callback hasn't run yet.
@@ -254,8 +270,7 @@ export function applyAction(game: Game, action: Action, now = Date.now(), from?:
         game.scores[guesser] += game.earned[guesser]
       }
       game.correct = remaining > 0
-      game.deadline = 0
-      game.phase = 'result'
+      finishDrawing(game, now)
       return true
     }
     case 'result':
@@ -276,7 +291,7 @@ export function applyAction(game: Game, action: Action, now = Date.now(), from?:
 export function publicGame(game: Game, viewer: number | 'tv'): Game {
   const artist = !game.fun && viewer === game.turn % game.names.length
   const reveal = game.phase === 'result' || game.phase === 'finished'
-  const { deck: _deck, ...state } = game
+  const { deck: _deck, drawingStartedAt: _started, ...state } = game
   return {
     ...state,
     names: [...game.names],

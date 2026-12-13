@@ -12,6 +12,7 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { publicGame, turnDuration, type Game } from '../src/game.ts'
 import { paintStroke } from '../src/paint.ts'
+import { createReplay, hasReplay } from '../src/replay.ts'
 import type { Stroke } from '../src/protocol.ts'
 
 type Room = { game: Game | null; strokes: Stroke[]; invite?: string }
@@ -76,7 +77,7 @@ function tvRenderer(origin: string) {
     }
   }
 
-  function draw(game: Game | null, strokes: Stroke[], seconds: number) {
+  function draw(game: Game | null, strokes: Stroke[], seconds: number, replaying: boolean) {
     ctx.fillStyle = '#fff9eb'
     ctx.fillRect(0, 0, 1280, 720)
     ctx.fillStyle = '#e7decc'
@@ -105,7 +106,7 @@ function tvRenderer(origin: string) {
     const result = phase === 'result'
 
     panel(52, 48, 832, 624, white)
-    if (active || result) {
+    if (active || result || replaying) {
       ctx.save()
       ctx.clip()
       ctx.translate(52, 48)
@@ -133,6 +134,9 @@ function tvRenderer(origin: string) {
     if (result) {
       text(correct ? 'Guessed it!' : fun && game.revealed ? 'The word was' : 'Time’s up!', 1070, 175, 30, 266)
       text(game.word, 1070, 216, 37, 274)
+    } else if (replaying) {
+      text('4× replay', 1070, 175, 32, 266)
+      text(fun ? 'Choosing a word…' : names[artist] + ' is choosing…', 1070, 216, 26, 274)
     } else if (timed) {
       text('Guess the word!', 1070, 170, 26, 272)
       text(`${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`, 1070, 212, 54, 264)
@@ -180,6 +184,7 @@ function tvRenderer(origin: string) {
   let previous = ''
   let lastStroke: Stroke | undefined
   let frame: Buffer | undefined
+  let replay: { turn: number; start: number; timeline: ReturnType<typeof createReplay> } | undefined
   return async ({ game, strokes, invite }: Room) => {
     const next = !game?.fun && invite && /^[A-Z2-9]{5}$/.test(invite) ? invite : undefined
     if (code !== next) {
@@ -193,6 +198,14 @@ function tvRenderer(origin: string) {
       }
     }
     const state = game && publicGame(game, 'tv')
+    if (state && hasReplay(state, strokes)) {
+      if (replay?.turn !== state.turn) {
+        replay = { turn: state.turn, start: performance.now(), timeline: createReplay(strokes, state.drawingMs) }
+      }
+      strokes = replay.timeline.frame(performance.now() - replay.start)
+    } else {
+      replay = undefined
+    }
     const seconds =
       state?.phase === 'drawing' && state.deadline > 0
         ? Math.max(0, Math.min(turnDuration(state), Math.ceil((state.deadline - Date.now()) / 1000)))
@@ -200,7 +213,7 @@ function tvRenderer(origin: string) {
     const last = strokes.at(-1)
     const key = JSON.stringify([state, code, seconds, strokes.length, last?.points.length])
     if (frame && key === previous && last === lastStroke) return frame
-    draw(state, strokes, seconds)
+    draw(state, strokes, seconds, !!replay)
     previous = key
     lastStroke = last
     frame = await canvas.encode('png')

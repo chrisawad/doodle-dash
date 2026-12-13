@@ -2,6 +2,8 @@ import { useEffect, useState, useRef } from 'react'
 import { ArrowRight, Check, Eye, EyeOff, LockKeyhole, RotateCcw, Send, Timer, Trophy } from 'lucide-react'
 import { act, draw, replay, useSession } from './session.ts'
 import Board from './Board.tsx'
+import { ArtReplay, ReplayBadge } from './ArtReplay.tsx'
+import { hasReplay } from './replay.ts'
 import { Face } from './Art.tsx'
 import { Modal } from './Panels.tsx'
 import { turnDuration, type Game } from './game.ts'
@@ -262,15 +264,32 @@ export function Match({ game, exit }: { game: Game; exit: () => void }) {
     if (phase === 'drawing') play([440, 660])
   }, [phase, game.correct])
   if (phase === 'drawing') return <Drawing game={game} />
+  const replaying = !artist && hasReplay(game, strokes)
+  const picking = game.fun
+    ? phase === 'handoff' ? 'Who’s drawing next?' : 'Choosing a secret word…'
+    : drawer + ' is picking a word…'
+  if (replaying && (seat === 'tv' || seat === 'mirror')) {
+    return (
+      <section className="play-area tv-board replay-board">
+        <div className="game-row"><ReplayBadge /><h2>{picking}</h2></div>
+        <ArtReplay key={turn} strokes={strokes} drawingMs={game.drawingMs} tv />
+        <TvInvite />
+        <Scores game={game} />
+        <Round game={game} />
+      </section>
+    )
+  }
   return (
-    <section className={'panel center match ' + phase}>
+    <section className={'panel center match ' + phase + (replaying ? ' replay-board' : '')}>
       {queued && <p className="queued-notice">You’re watching. You’ll play in the next game.</p>}
       {phase !== 'finished' && <Round game={game} />}
       {(phase === 'handoff' || phase === 'choose') && !artist ? (
         <>
-          <Face player={game.fun ? turn % 8 : drawerIndex} />
-          <h2>{game.fun ? (phase === 'handoff' ? 'Who’s drawing next?' : 'Choosing a secret word…') : drawer + ' is picking a word…'}</h2>
-          <p>{game.fun ? 'Get ready to guess out loud!' : watching ? guessing : 'You’re guessing!'} The drawing will appear here.</p>
+          {!replaying && <Face player={game.fun ? turn % 8 : drawerIndex} />}
+          <h2>{picking}</h2>
+          {replaying ? <ArtReplay key={turn} strokes={strokes} drawingMs={game.drawingMs} /> : (
+            <p>{game.fun ? 'Get ready to guess out loud!' : watching ? guessing : 'You’re guessing!'} The drawing will appear here.</p>
+          )}
         </>
       ) : phase === 'handoff' ? (
         <>

@@ -425,7 +425,8 @@ test('direct play keeps prompts private, restores drawings and rotates players',
   assert.equal((await resumed.receive('welcome')).role, 1)
   const snapshot = await resumed.receive('state')
   assert.equal(snapshot.game?.word, '')
-  assert.deepEqual(snapshot.strokes, [{ ...line, points: [5, 9, 10, 15] }])
+  const completed = [{ ...line, points: [5, 9, 10, 15] }]
+  assert.deepEqual(snapshot.strokes, completed)
   resumed.send({ type: 'action', action: { type: 'guess', text: 'Wrong!' } })
   assert.equal((await resumed.receive('miss')).text, 'Wrong!')
   assert.equal((await host.receive('miss')).text, 'Wrong!')
@@ -439,20 +440,83 @@ test('direct play keeps prompts private, restores drawings and rotates players',
     assert(game.scores[1] > 100)
   }
   resumed.send({ type: 'action', action: { type: 'next' } })
-  assert.equal((await host.state()).turn, 1)
-  assert.deepEqual((await resumed.receive('state')).strokes, [])
+  for (const observer of [host, resumed, tv]) {
+    const handoff = await observer.receive('state')
+    assert.equal(handoff.game?.turn, 1)
+    assert.equal(handoff.game?.phase, 'handoff')
+    assert.equal(handoff.game?.word, '')
+    assert.deepEqual(handoff.strokes, completed)
+  }
+  // Ink outside the drawing phase must not change the replay or leak into the next turn.
+  resumed.send({ type: 'ink', ink })
   resumed.send({ type: 'action', action: { type: 'ready' } })
-  assert.deepEqual((await host.state()).choices, [])
+  for (const observer of [host, tv]) {
+    const choosing = await observer.receive('state')
+    assert.deepEqual(choosing.game?.choices, [])
+    assert.deepEqual(choosing.strokes, completed)
+  }
   assert.equal((await resumed.state()).choices.length, 3)
+  resumed.send({ type: 'ink', ink: { type: 'clear' } })
+  resumed.send({ type: 'action', action: { type: 'pick', index: 9 } })
+  assert.equal((await resumed.receive('error')).fatal, false)
+  const viewer = await connect({ type: 'watch', code })
+  await viewer.receive('welcome')
+  const replay = await viewer.receive('state')
+  assert.equal(replay.game?.phase, 'choose')
+  assert.deepEqual(replay.game?.choices, [])
+  assert.deepEqual(replay.strokes, completed)
   resumed.send({ type: 'action', action: { type: 'pick', index: 0 } })
-  await host.state()
-  await resumed.state()
+  for (const observer of [host, resumed, tv, viewer]) {
+    const fresh = await observer.receive('state')
+    assert.equal(fresh.game?.phase, 'drawing')
+    assert.deepEqual(fresh.strokes, [])
+    if (observer !== resumed) assert.equal(fresh.game?.word, '')
+  }
+  resumed.send({ type: 'ink', ink })
+  assert.deepEqual((await host.receive('ink')).ink, ink)
   resumed.send({ type: 'action', action: { type: 'solved' } })
-  assert.equal((await host.state()).phase, 'result')
+  const result = await host.receive('state')
+  assert.equal(result.game?.phase, 'result')
+  assert.deepEqual(result.strokes, [line])
   host.send({ type: 'action', action: { type: 'next' } })
   assert.equal((await host.state()).phase, 'finished')
   host.send({ type: 'replay' })
-  assert.deepEqual((await host.state()).scores, [0, 0])
+  const restart = await host.receive('state')
+  assert.deepEqual(restart.game?.scores, [0, 0])
+  assert.deepEqual(restart.strokes, [])
+})
+
+test('a guesser can leave mid-drawing but an interrupted drawing is never replayed', async (t) => {
+  const connect = await setup(t)
+  const host = await connect(options)
+  const { code } = await host.receive('welcome')
+  const guest = await connect({ type: 'join', code, name: 'Lin' })
+  await guest.receive('welcome')
+  for (const name of ['Jo', 'Sam']) {
+    const queued = await connect({ type: 'join', code, name })
+    await queued.receive('welcome')
+  }
+  const tv = await connect({ type: 'watch', code })
+  await tv.receive('welcome')
+  await tv.state()
+  host.send({ type: 'replay' })
+  assert.deepEqual((await tv.state()).names, ['Ada', 'Lin', 'Jo', 'Sam'])
+  host.send({ type: 'action', action: { type: 'ready' } })
+  await tv.state()
+  host.send({ type: 'action', action: { type: 'pick', index: 0 } })
+  const drawing = await tv.state()
+  host.send({ type: 'ink', ink: { type: 'stroke', stroke: line } })
+  await tv.receive('ink')
+  guest.send({ type: 'leave' })
+  const continuing = await tv.receive('state')
+  assert.equal(continuing.game?.phase, 'drawing')
+  assert.equal(continuing.game?.deadline, drawing.deadline)
+  assert.deepEqual(continuing.strokes, [line])
+  host.send({ type: 'leave' })
+  const interrupted = await tv.receive('state')
+  assert.equal(interrupted.game?.phase, 'handoff')
+  assert.deepEqual(interrupted.game?.names, ['Jo', 'Sam'])
+  assert.deepEqual(interrupted.strokes, [])
 })
 
 test('the host sets the private room timer and both phones receive the same deadline', async (t) => {
@@ -518,6 +582,9 @@ test('the shared phone sends filtered snapshots and live updates to its TV', asy
   assert(state.game && state.game.deadline - state.now > 59_000)
   phone.send({ type: 'ink', ink: { type: 'undo' } })
   assert.deepEqual((await tv.receive('ink')).ink, { type: 'undo' })
+  assert(applyAction(game, { type: 'solved' }, 12_100))
+  phone.send({ type: 'publish', game: { ...game, drawingMs: 12_000 }, strokes: [line] })
+  assert.equal((await tv.state()).drawingMs, 12_000)
   phone.send({ type: 'leave' })
   assert.equal((await tv.receive('error')).fatal, true)
   const expired = await connect({ type: 'watch', code })
@@ -554,6 +621,8 @@ test('Just for fun mirrors private, untimed turns and live ink without creating 
   // Invalid snapshots must not replace the active drawing or create an invitation.
   for (const packet of [
     { game, invite: code },
+    { game: { ...game, drawingMs: -1 } },
+    { game: { ...game, drawingMs: Infinity } },
     { game: { ...game, fun: undefined } },
     { game: { ...game, queue: ['Pat'] } },
     { game: { ...createGame(['Ada', 'Lin'], 'easy'), fun: true as const } },
@@ -567,14 +636,19 @@ test('Just for fun mirrors private, untimed turns and live ink without creating 
   phone.send({ type: 'ink', ink })
   assert.deepEqual((await tv.receive('ink')).ink, ink)
   assert(applyAction(game, { type: 'reveal' }))
+  game.drawingMs = 8_400
   phone.send({ type: 'publish', game, strokes: [line] })
   const result = await tv.state()
+  assert.equal(result.drawingMs, 8_400)
   assert.equal(result.revealed, true)
   assert.equal(result.word, game.word)
   assert.deepEqual(result.scores, [])
   assert(applyAction(game, { type: 'next' }))
-  phone.send({ type: 'publish', game, strokes: [] })
-  const next = await tv.state()
+  phone.send({ type: 'publish', game, strokes: [line] })
+  const handoff = await tv.receive('state')
+  assert.deepEqual(handoff.strokes, [line])
+  const next = handoff.game!
+  assert.equal(next.drawingMs, 8_400)
   assert.equal(next.turn, 101)
   assert.equal(next.revealed, undefined)
   assert.equal(next.word, '')

@@ -112,6 +112,7 @@ function validResponse(data: Response, watching = false) {
       if (data.invite !== undefined && !/^[A-Z2-9]{5}$/.test(data.invite)) return false
       if (!Number.isFinite(now) || !Array.isArray(strokes) || strokes.length > 3000 || !strokes.every(stroke))
         return false
+      if (game?.drawingMs !== undefined && (!Number.isFinite(game.drawingMs) || game.drawingMs < 0)) return false
       if (game?.fun !== undefined) {
         return (
           watching &&
@@ -382,8 +383,9 @@ function startRoom(host: Host, receive: Receiver, matched: () => void) {
         }
         return
       }
+      // Keep the finished board for spectators until the artist picks a word.
+      if (action.type === 'pick' && game.phase === 'drawing') host.strokes.length = coordinates = 0
     } else return
-    if (host.game?.phase === 'handoff') host.strokes.length = coordinates = 0
     sync()
   }
 

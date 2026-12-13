@@ -4,6 +4,7 @@
   const namespace = 'urn:x-cast:com.doodledash.display'
   const byId = (id) => document.getElementById(id)
   const prompt = byId('prompt')
+  const replayCue = byId('replay')
   const celebration = byId('celebration')
   const svg = (tag) => document.createElementNS('http://www.w3.org/2000/svg', tag)
   const board = svg('svg')
@@ -20,6 +21,8 @@
   let deadline = null
   let duration = 60
   let strokes = []
+  let replayTurn = null
+  let replayTimer
 
   // The winner remains visible even if animations are disabled on the TV.
   if (celebration) {
@@ -71,6 +74,55 @@
     for (const item of strokes) lines.appendChild(shape(item))
     board.textContent = ''
     board.appendChild(lines)
+  }
+
+  // Use elapsed time so a throttled TV skips straight to the right point.
+  // Only the current path changes between ticks. Dots and erasers stay in order.
+  function replayDrawing(drawingMs) {
+    const reduced = matchMedia('(prefers-reduced-motion: reduce)')
+    if (reduced.matches) return
+    // Earlier senders don't include a turn duration.
+    const playback = Number.isFinite(drawingMs) && drawingMs >= 0 ? Math.max(1, drawingMs / 4) : 3000
+    let total = 0
+    const ends = strokes.map(({ points }, i) => {
+      board.children[i].style.visibility = 'hidden'
+      const start = total
+      for (let j = 2; j < points.length; j += 2) {
+        total += Math.hypot(points[j] - points[j - 2], points[j + 1] - points[j - 1])
+      }
+      if (total === start) total += 20
+      return total
+    })
+    const start = performance.now()
+    let index = 0
+    let previous = 0
+    function advance() {
+      // Hold the finished picture for 1.2 seconds before looping.
+      const elapsed = (performance.now() - start) % (playback + 1200)
+      const position = reduced.matches ? total : total * Math.min(1, elapsed / playback)
+      if (position < previous) {
+        for (const line of board.children) line.style.visibility = 'hidden'
+        index = 0
+      }
+      previous = position
+      while (index < ends.length) {
+        const line = board.children[index]
+        line.style.visibility = ''
+        if (position < ends[index]) {
+          if (line.localName === 'path') {
+            const from = index ? ends[index - 1] : 0
+            line.setAttribute('pathLength', 1)
+            line.setAttribute('stroke-dasharray', (position - from) / (ends[index] - from) + ' 2')
+          }
+          return
+        }
+        line.removeAttribute('stroke-dasharray')
+        index++
+      }
+      if (reduced.matches) clearInterval(replayTimer)
+    }
+    replayTimer = setInterval(advance, 33)
+    advance()
   }
 
   // Probe visible geometry only on request. A nonempty array alone cannot
@@ -193,16 +245,27 @@
     const phase = game && game.phase
     const result = phase === 'result'
     const finished = phase === 'finished'
+    const replay = (phase === 'handoff' || phase === 'choose') && game.turn > 0 &&
+      snapshot.some(({ color }) => color.toLowerCase() !== '#ffffff')
     drawing = phase === 'drawing'
-    board.style.display = result || drawing ? 'block' : 'none'
-    prompt.hidden = result || drawing || (finished && !!celebration)
+    board.style.display = result || drawing || replay ? 'block' : 'none'
+    board.setAttribute('aria-label', replay ? 'Last drawing' : 'Live drawing')
+    prompt.hidden = result || drawing || replay || (finished && !!celebration)
+    byId('turn').classList.toggle('replaying', replay)
+    if (replayCue) replayCue.hidden = !replay
     if (celebration) {
       celebration.hidden = !finished
       if (!finished) byId('winner').textContent = byId('winning-score').textContent = ''
     }
     score.hidden = !game || fun
     byId('turn').hidden = !game
-    replaceBoard(result || drawing ? snapshot : [])
+    // Handoff, word choice and repeated syncs share the same replay clock.
+    if (!replay || replayTurn !== game.turn) {
+      clearInterval(replayTimer)
+      replayTurn = replay ? game.turn : null
+      replaceBoard(result || drawing || replay ? snapshot : [])
+      if (replay) replayDrawing(game.drawingMs)
+    }
 
     // Translate the sender's deadline onto the receiver's monotonic clock.
     duration = game && Number.isInteger(game.turnSeconds) && game.turnSeconds > 0 && game.turnSeconds <= 3600
@@ -223,10 +286,13 @@
       return
     }
     const outcome = game.correct ? 'Guessed it!' : fun && game.revealed ? 'The word was' : 'Time’s up!'
-    byId('status').textContent = finished ? 'Final scores' : result ? outcome : drawing ? 'Guess the word!' : 'Get ready!'
+    const next = fun ? (phase === 'choose' ? 'Choosing a secret word…' : 'Pass to the next artist')
+      : game.names[game.turn % game.names.length] + ' is picking a word…'
+    byId('status').textContent = finished ? 'Final scores' : result ? outcome : drawing ? 'Guess the word!' :
+      replay ? next : 'Get ready!'
+    prompt.textContent = prompt.hidden ? '' : next
     if (fun) {
       byId('round').textContent = 'Just for fun'
-      prompt.textContent = phase === 'choose' ? 'Choosing a secret word…' : 'Pass to the next artist'
       byId('cue').textContent = drawing ? 'Say it out loud!' : result ? 'Who’s drawing next?' : 'No peeking!'
       return
     }
@@ -246,7 +312,7 @@
         byId('winning-score').textContent = high + (leaders.length > 1 ? ' points each' : ' points')
         zoomInvite(false)
       } else prompt.textContent = winner
-    } else prompt.textContent = names[artist] + ' is picking a word…'
+    }
     score.classList.toggle('compact', names.length > 3)
     for (const i of order) {
       const row = document.createElement('div')

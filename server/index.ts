@@ -197,11 +197,14 @@ function publish(room: Room, data: Extract<Request, { type: 'publish' }>) {
       turn,
       phase,
       deadline,
+      drawingMs,
       correct,
       word,
       queue = [],
     } = game
     if (now !== undefined && !Number.isFinite(now)) throw new RangeError('Invalid TV update.')
+    if (drawingMs !== undefined && (!Number.isFinite(drawingMs) || drawingMs < 0))
+      throw new RangeError('Invalid drawing duration.')
     if (game.fun !== undefined) {
       if (invite !== undefined || !isFunDisplay(game)) throw new RangeError('Invalid TV update.')
     } else if (
@@ -238,6 +241,7 @@ function publish(room: Room, data: Extract<Request, { type: 'publish' }>) {
         turn,
         phase,
         deadline: phase === 'drawing' && seconds > 0 ? Date.now() + remaining : 0,
+        drawingMs,
         correct,
         word,
         choices: [],
@@ -255,7 +259,6 @@ function publish(room: Room, data: Extract<Request, { type: 'publish' }>) {
 function update(room: Room) {
   clearTimeout(room.timer)
   const game = room.game!
-  if (game.phase === 'handoff') clearBoard(room)
   if (game.phase === 'drawing') {
     room.timer = setTimeout(
       () => {
@@ -301,6 +304,7 @@ function play(room: Room, socket: WebSocket, role: Role, data: Request) {
   }
   if (data.type === 'replay' && role === 0 && (game.phase === 'finished' || game.queue?.length)) {
     room.game = createGame(roster(game), game.difficulty, game.rounds, game.turnSeconds)
+    clearBoard(room)
     return update(room)
   }
   if (data.type !== 'action' || role === 'mirror') return error(socket, 'Action unavailable.')
@@ -314,7 +318,11 @@ function play(room: Room, socket: WebSocket, role: Role, data: Request) {
   } else if (action.type !== 'next' && action.type !== 'timeout' && !artist) {
     return error(socket, 'Only the artist can do that.')
   }
-  if (applyAction(game, action, Date.now(), role)) return update(room)
+  if (applyAction(game, action, Date.now(), role)) {
+    // Keep the completed drawing available for replay until the next word is picked.
+    if (action.type === 'pick' && game.phase === 'drawing') clearBoard(room)
+    return update(room)
+  }
   if (action.type === 'guess' && game.phase === 'drawing') {
     for (const [client, player] of room.clients) {
       if (typeof player === 'number' && player < game.names.length)
@@ -369,8 +377,11 @@ export function createServer() {
       const remaining = roster(game)
       remaining.splice(role, 1)
       room.game = createGame(remaining, game.difficulty, game.rounds, game.turnSeconds)
+      clearBoard(room)
     } else {
+      const artistLeft = role === game.turn % game.names.length
       dropPlayer(game, role)
+      if (artistLeft) clearBoard(room)
     }
     // The token is the durable identity. Shift both live and sleeping seats,
     // so the next player assumes host duties even after a reconnect.

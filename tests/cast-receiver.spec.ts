@@ -296,6 +296,68 @@ test('registered Cast receiver works from static files without a room or video s
     await expect(image).toBeHidden()
     await expect(image).not.toHaveAttribute('src')
   }
+
+  // Replay the final board in stroke order without animation frames. The
+  // artist choosing a word and another sync must not restart the reveal.
+  const replayInk = [
+    stroke,
+    { color: '#0000ff', width: 20, points: [100, 200, 900, 200] },
+    { color: '#ffffff', width: 40, points: [300, 100, 300, 300] },
+  ]
+  const replay = tv.locator('#replay')
+  await deliver({ ...waiting, game: createGame(['Ari', 'Bo'], 'easy'), strokes: replayInk })
+  await expect(replay).toBeHidden()
+  await expect(board).toBeHidden()
+  await tv.clock.pauseAt(new Date((await tv.evaluate(() => Date.now())) + 5000))
+  applyAction(game, { type: 'next' })
+  game.drawingMs = 60_000
+  await deliver({ ...waiting, game, strokes: [replayInk[2]] })
+  await expect(replay).toBeHidden()
+  await expect(board).toBeHidden()
+  await deliver({ ...waiting, game, strokes: replayInk })
+  await expect(replay).toHaveText('4× replay')
+  await expect(replay).toBeVisible()
+  await expect(tv.locator('#status')).toHaveText('Maya is picking a word…')
+  await expect(image).toBeVisible()
+  await expect(tv.locator('dt')).toHaveCount(2)
+  await expect(tv.locator('#answer')).toBeEmpty()
+  await expect(tv.locator('#clock')).toBeHidden()
+  // A 60-second drawing plays in 15 seconds. Six seconds in, only
+  // the first 40% of the drawing should have appeared.
+  await tv.clock.fastForward(6000)
+  expect(await pixel(400, 400)).toEqual(red)
+  expect(await pixel(300, 200)).toEqual([0, 0, 255])
+  expect(await pixel(800, 200)).toEqual(white)
+  applyAction(game, { type: 'ready' })
+  await deliver({ ...waiting, game, strokes: replayInk })
+  await deliver({ ...waiting, game, strokes: replayInk })
+  for (const choice of game.choices) await expect(tv.getByText(choice, { exact: true })).toHaveCount(0)
+  await tv.clock.fastForward(9300)
+  expect(await pixel(300, 200)).toEqual(white)
+  expect(await pixel(800, 200)).toEqual([0, 0, 255])
+  await deliver({ type: 'board', strokes: [] })
+  await deliver({ type: 'ink', ink: { type: 'clear' } })
+  await tv.clock.fastForward(700)
+  // At 16 s the final art is still on screen. At 21.2 s the next loop is
+  // drawing the line and hasn't reached the eraser yet.
+  expect(await pixel(800, 200)).toEqual([0, 0, 255])
+  await tv.clock.fastForward(5200)
+  expect(await pixel(300, 200)).toEqual([0, 0, 255])
+  expect(await pixel(800, 200)).toEqual(white)
+  await tv.clock.fastForward(10_300)
+  expect(await pixel(300, 200)).toEqual(white)
+  expect(await pixel(800, 200)).toEqual([0, 0, 255])
+  // An instant turn is different from a legacy snapshot with no timing.
+  await deliver({ ...waiting, game: { ...game, turn: 2, drawingMs: 0 }, strokes: replayInk })
+  await tv.clock.fastForward(50)
+  expect(await pixel(800, 200)).toEqual([0, 0, 255])
+  await deliver({ ...waiting, game: { ...game, turn: 3, drawingMs: undefined }, strokes: replayInk })
+  await tv.clock.fastForward(1200)
+  expect(await pixel(300, 200)).toEqual([0, 0, 255])
+  expect(await pixel(800, 200)).toEqual(white)
+  expect(await toneFrequencies()).toEqual([440, 660])
+  await tv.clock.resume()
+
   const group = createGame(['Ari', 'Bea', 'Cam', 'Drew', 'Eva', 'Finn', 'Gia', 'Hal'], 'hard', 10)
   group.turn = 13
   group.scores = [0, 50, 110, 240, 150, 102, 0, 450]
@@ -307,7 +369,16 @@ test('registered Cast receiver works from static files without a room or video s
   await expect(tv.locator('dt').first()).toHaveText('Hal')
   await expect(tv.locator('.artist dt')).toHaveText('Finn')
   for (const choice of group.choices) await expect(tv.getByText(choice, { exact: true })).toHaveCount(0)
+  // A new TV can first see the replay during choice. Opening the drawing
+  // board interrupts the replay and its timer must never restore stale ink.
+  await deliver({ ...waiting, game: group, strokes: replayInk })
+  await expect(replay).toBeVisible()
+  await expect(tv.locator('#status')).toHaveText('Finn is picking a word…')
   applyAction(group, { type: 'pick', index: 0 })
+  await deliver({ ...waiting, game: group })
+  await expect(replay).toBeHidden()
+  await tv.clock.fastForward(4000)
+  await expect(board.locator('path, circle')).toHaveCount(0)
   messages.length = 0
   await send({
     type: 'publish',
@@ -316,6 +387,9 @@ test('registered Cast receiver works from static files without a room or video s
     qr,
     strokes: [longStroke],
   })
+  // The timer and QR were already visible before this multipart snapshot.
+  // Wait for its last packet before delivering the next live stroke.
+  await expect(board.locator('path')).toHaveCount(1)
   await expect(tv.getByRole('timer')).toBeVisible()
   await expect(image).toHaveAttribute('src', qr)
   await expect(image).toBeVisible()
@@ -398,6 +472,14 @@ test('registered Cast receiver works from static files without a room or video s
   await expect(tv.locator('dl')).toBeHidden()
   await expect(tv.locator('dl')).toBeEmpty()
   await expect(image).not.toHaveAttribute('src')
+  // Reduced motion shows the complete image immediately, including erasures.
+  await deliver({ ...waiting, game: fun, strokes: replayInk })
+  await expect(replay).toBeVisible()
+  await expect(tv.locator('#status')).toHaveText('Pass to the next artist')
+  await expect(tv.locator('dl')).toBeHidden()
+  await expect(image).toBeHidden()
+  expect(await pixel(300, 200)).toEqual(white)
+  expect(await pixel(800, 200)).toEqual([0, 0, 255])
   messages.length = 0
   applyAction(fun, { type: 'ready' })
   await send({ type: 'publish', game: fun, strokes: [] })

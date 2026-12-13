@@ -336,7 +336,7 @@ export function act(action: Action) {
   }
   const next = structuredClone(game)
   if (applyAction(next, action)) {
-    const strokes = next.phase === 'handoff' ? [] : current.strokes
+    const strokes = action.type === 'pick' && next.phase === 'drawing' ? [] : current.strokes
     set({ game: next, strokes, miss: '', error: '' })
     saveLocal(next, strokes)
     publish()
