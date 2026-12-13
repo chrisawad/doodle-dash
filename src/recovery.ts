@@ -33,6 +33,15 @@ export function read<T>(key: string): T | null {
   }
 }
 
+// In-memory recovery works during a network drop, but cannot survive a reload.
+export function savedInTab(key: string) {
+  try {
+    return !volatile.has(key) && !!sessionStorage.getItem(key)
+  } catch {
+    return false
+  }
+}
+
 // Only one tab writes the cold-start copy. Opening the game in a second tab
 // must not steal a live seat or put a private prompt on a second screen.
 function acquire(start: (acquired: boolean) => void) {

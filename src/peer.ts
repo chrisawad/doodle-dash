@@ -480,6 +480,7 @@ function startRoom(host: Host, receive: Receiver, matched: () => void) {
     start,
     accept,
     play,
+    save,
     close,
     get transferred() {
       return transferred
@@ -709,6 +710,9 @@ export function openPeer(request: Join, receive: Receiver, lost: () => void) {
 
   queueMicrotask(request.type === 'joinPublic' ? search : dial)
   return {
+    save() {
+      room?.save()
+    },
     send(message: Request) {
       if (closed) return
       if (room) room.play(message)

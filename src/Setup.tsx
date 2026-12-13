@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react'
+import { useImperativeHandle, useRef, useState, type FormEvent, type Ref } from 'react'
 import {
   ArrowRight,
   ArrowLeft,
@@ -23,6 +23,16 @@ import { Face, Star } from './Art.tsx'
 import { KidsSwitch } from './Kids.tsx'
 
 type Mode = 'local' | 'create' | 'join' | 'watch'
+export type SetupDraft = {
+  mode: Mode
+  rounds: number
+  casual: boolean
+  timed: boolean
+  seconds: string
+  difficulty: Difficulty
+  visibility: 'private' | 'public'
+  room?: string
+}
 type NameField = 'player' | 'p2'
 const namePrefix = 'dd-name:'
 function loadNames() {
@@ -123,17 +133,26 @@ export function Waiting() {
     </section>
   )
 }
-export function Setup({ mode, onMode }: { mode: Mode; onMode: (mode: Mode) => void }) {
+export function Setup({ mode, onMode, initial, ref }: {
+  mode: Mode
+  onMode: (mode: Mode) => void
+  initial?: SetupDraft
+  ref: Ref<() => SetupDraft>
+}) {
   const { status, error } = useSession()
-  const [rounds, setRounds] = useState(3)
-  const [casual, setCasual] = useState(false)
-  const [timed, setTimed] = useState(false)
-  const [seconds, setSeconds] = useState(String(TURN_SECONDS))
+  const [rounds, setRounds] = useState(initial?.rounds ?? 3)
+  const [casual, setCasual] = useState(initial?.casual ?? false)
+  const [timed, setTimed] = useState(initial?.timed ?? false)
+  const [seconds, setSeconds] = useState(initial?.seconds ?? String(TURN_SECONDS))
   const adjust = (delta: number) =>
     setSeconds(String(Math.max(1, Math.min(MAX_TURN_SECONDS, Math.round(Number(seconds)) + delta))))
-  const [difficulty, choose] = useState<Difficulty>('easy')
+  const [difficulty, choose] = useState<Difficulty>(initial?.difficulty ?? 'easy')
   const [issue, report] = useState('')
-  const [visibility, setVisibility] = useState<'private' | 'public'>('private')
+  const [visibility, setVisibility] = useState<'private' | 'public'>(initial?.visibility ?? 'private')
+  const room = useRef<HTMLInputElement>(null)
+  useImperativeHandle(ref, () => () => ({
+    mode, rounds, casual, timed, seconds, difficulty, visibility, room: room.current?.value,
+  }))
   const params = new URLSearchParams(location.search)
   const busy = status === 'connecting' || status === 'reconnecting'
   const local = mode === 'local'
@@ -318,10 +337,11 @@ export function Setup({ mode, onMode }: { mode: Mode; onMode: (mode: Mode) => vo
           <label htmlFor="room">Room code</label>
           <input
             id="room"
+            ref={room}
             type="text"
             name="room"
             placeholder="ABCDE"
-            defaultValue={params.get('join') || params.get('tv') || ''}
+            defaultValue={initial?.room ?? params.get('join') ?? params.get('tv') ?? ''}
             autoCapitalize="characters"
             autoCorrect="off"
             spellCheck="false"

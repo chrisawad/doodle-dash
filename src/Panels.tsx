@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
-import { Cast, Check, Download, ExternalLink, PencilLine, X, Tv, ArrowRight } from 'lucide-react'
+import { Cast, Check, Download, ExternalLink, PencilLine, RotateCcw, X, Tv, ArrowRight } from 'lucide-react'
 import { castActive, castScreen, customReceiver, loadCast, onCast, stopCast } from './cast.ts'
-import { connect, stopMirror, useSession } from './session.ts'
+import { castRestart, connect, stopMirror, useSession } from './session.ts'
 import { CopyLink } from './Setup.tsx'
 
 export function Modal({ title, close, children }: { title: string; close: () => void; children: ReactNode }) {
@@ -139,11 +139,14 @@ export function Install({ close }: { close: () => void }) {
     </Modal>
   )
 }
-export function TV({ close, watch }: { close: () => void; watch: () => void }) {
+export function TV({ close, watch, reset }: { close: () => void; watch: () => void; reset: () => string }) {
   const { tvCode, tvStatus, viewers, error, game, seat } = useSession()
   const [canCast, ready] = useState<boolean>()
   const [pending, setPending] = useState(false)
   const [issue, show] = useState('')
+  const [tries, setTries] = useState(0)
+  const [resetError, setResetError] = useState('')
+  const picker = useRef<AbortController | null>(null)
   const active = useSyncExternalStore(onCast, castActive)
   const href = new URL(import.meta.env.BASE_URL + '?tv=' + tvCode, location.origin).href
   const staticSite = import.meta.env.VITE_STATIC === 'true'
@@ -151,40 +154,67 @@ export function TV({ close, watch }: { close: () => void; watch: () => void }) {
     customReceiver || (!staticSite && !['localhost', '127.0.0.1', '[::1]'].includes(location.hostname))
   useEffect(() => {
     connect({ type: 'mirror' })
-    if (canStream) void loadCast().then(ready)
+    if (canStream) void loadCast(!!castRestart).then(ready)
+    return () => picker.current?.abort()
   }, [canStream])
+  async function chooseTV() {
+    const request = new AbortController()
+    picker.current = request
+    show('')
+    setResetError('')
+    setTries((n) => n + 1)
+    setPending(true)
+    // Keep a slow native picker usable. Only offer a manual way out.
+    const timer = window.setTimeout(() => {
+      if (!request.signal.aborted) show('Waiting for your TV. If the list didn’t open, reset Cast.')
+    }, 6000)
+    try {
+      await castScreen(tvCode, request.signal)
+      if (!request.signal.aborted && castActive()) close()
+    } catch (err) {
+      if (!request.signal.aborted) show((err as Error).message)
+    } finally {
+      clearTimeout(timer)
+      setPending(false)
+    }
+  }
+  const recovery = !!issue && !active
 
   return (
     <Modal title="Cast to TV" close={close}>
-      <p>
-        The TV shows the drawing{!game?.fun && ', timer and scores'}. In a room, it also shows a QR invite. Your word stays
-        hidden until the turn ends.
-      </p>
+      {recovery ? (
+        <p role={pending && !resetError ? 'status' : 'alert'} className={pending && !resetError ? 'minor' : 'error'}>
+          {tries > 1 && !resetError && 'Attempt ' + tries + '. '}
+          {resetError || issue}
+        </p>
+      ) : (
+        <p>
+          The TV shows the drawing{!game?.fun && ', timer and scores'}. In a room, it also shows a QR invite. Your word stays
+          hidden until the turn ends.
+        </p>
+      )}
       {active ? (
         <button className="btn primary" onClick={stopCast}>
           <Cast />
           Stop casting
         </button>
       ) : canStream && canCast !== false ? (
-        <button
-          className="btn primary"
-          disabled={(!customReceiver && !tvCode) || pending || !canCast}
-          onClick={async () => {
-            show('')
-            setPending(true)
-            try {
-              await castScreen(tvCode)
-              close()
-            } catch (err) {
-              show((err as Error).message)
-            } finally {
-              setPending(false)
-            }
-          }}
-        >
-          <Cast />
-          {pending ? 'Connecting…' : canCast ? 'Choose Chromecast' : 'Checking for Cast…'}
-        </button>
+        <div className={recovery ? 'cast-actions' : undefined}>
+          <button
+            className={recovery ? 'btn cast-retry' : 'btn primary'}
+            disabled={(!customReceiver && !tvCode) || pending || !canCast}
+            onClick={chooseTV}
+          >
+            <Cast />
+            {pending ? 'Connecting…' : recovery ? 'Try again' : canCast ? 'Choose Chromecast' : 'Checking for Cast…'}
+          </button>
+          {recovery && (
+            <button className="btn" aria-describedby={resetError ? undefined : 'cast-reset-hint'}
+              onClick={() => setResetError(reset())}>
+              <RotateCcw aria-hidden="true" /> Reset Cast
+            </button>
+          )}
+        </div>
       ) : (
         <div className="tip">
           {canStream
@@ -192,10 +222,14 @@ export function TV({ close, watch }: { close: () => void; watch: () => void }) {
             : 'Open the TV view in desktop Chrome and choose Cast from its menu. Cast only the TV tab to keep your word private.'}
         </div>
       )}
-      {canCast && !active && <p className="minor">Use the same Wi-Fi as the TV.</p>}
-      {(issue || error) && (
+      {recovery && !resetError ? (
+        <p className="minor" id="cast-reset-hint">
+          {game || seat !== null ? 'Reset reloads the app and keeps your game.' : 'Reset reloads the app and keeps your settings.'}
+        </p>
+      ) : canCast && !active && !recovery && <p className="minor">Use the same Wi-Fi as the TV.</p>}
+      {!recovery && error && (
         <p role="alert" className="error">
-          {issue || error}
+          {error}
         </p>
       )}
       <h2 className="tv-heading">

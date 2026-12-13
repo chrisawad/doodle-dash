@@ -16,10 +16,10 @@ import {
 import { Brand, Doodles } from './Art.tsx'
 import { Match } from './Match.tsx'
 import { KidsPreference } from './Kids.tsx'
-import { Setup, Waiting } from './Setup.tsx'
+import { Setup, Waiting, type SetupDraft } from './Setup.tsx'
 import { Help, Install, Modal, SettingsPanel, TV, type DrawingSide } from './Panels.tsx'
 import { UpdatePrompt } from './UpdatePrompt.tsx'
-import { useSession, restore, leave, clearError, retryRoom } from './session.ts'
+import { useSession, restore, leave, clearError, retryRoom, castRestart, resetCast } from './session.ts'
 import { Invite, TvInvite, CastInvite } from './Invite.tsx'
 import { castActive, onCast } from './cast.ts'
 import { registerInstall, isInstalled, promptInstall } from './install.ts'
@@ -32,7 +32,6 @@ const query = new URLSearchParams(location.search)
 restore(query)
 
 type Overlay = 'help' | 'tv' | 'exit' | 'install' | 'invite' | 'settings' | null
-type Mode = 'local' | 'create' | 'join' | 'watch'
 
 function savedDrawingSide(): DrawingSide {
   try {
@@ -45,8 +44,12 @@ function savedDrawingSide(): DrawingSide {
 
 function App() {
   const { game, seat, viewers, status, tvStatus, error, players, code, invite } = useSession()
-  const [mode, select] = useState<Mode>(query.has('tv') ? 'watch' : query.has('join') ? 'join' : 'local')
-  const [overlay, show] = useState<Overlay>(null)
+  const setup = useRef<() => SetupDraft>(null)
+  const [draft, setDraft] = useState(castRestart?.draft)
+  const [mode, select] = useState<SetupDraft['mode']>(
+    draft?.mode ?? (query.has('tv') ? 'watch' : query.has('join') ? 'join' : 'local'),
+  )
+  const [overlay, show] = useState<Overlay>(castRestart && !query.has('tv') ? 'tv' : null)
   const [sound, setSound] = useState(soundOn)
   const [side, setSide] = useState(savedDrawingSide)
   function changeSide(value: DrawingSide) {
@@ -82,6 +85,7 @@ function App() {
     return () => document.removeEventListener('fullscreenchange', update)
   }, [])
   useEffect(() => {
+    if (inGame) setDraft(undefined)
     if (inGame || mode === 'join' || mode === 'watch') heading.current?.focus()
     window.scrollTo(0, 0)
   }, [game?.phase, seat, mode === 'join', mode === 'watch'])
@@ -215,6 +219,8 @@ function App() {
           <Waiting />
         ) : (
           <Setup
+            ref={setup}
+            initial={draft}
             mode={mode}
             onMode={(next) => {
               if (next === 'local' || next === 'create') history.replaceState({}, '', location.pathname)
@@ -257,6 +263,7 @@ function App() {
       {overlay === 'invite' && invitation && <Invite code={invitation} close={close} />}
       {overlay === 'tv' && (
         <TV
+          reset={() => resetCast(setup.current?.())}
           close={close}
           watch={() => {
             close()

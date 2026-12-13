@@ -39,7 +39,7 @@ type Sender = {
   chrome: {
     cast: {
       requestSessionById?(sessionId: string): void
-      AutoJoinPolicy: { ORIGIN_SCOPED: string; TAB_AND_ORIGIN_SCOPED: string }
+      AutoJoinPolicy: { ORIGIN_SCOPED: string; TAB_AND_ORIGIN_SCOPED: string; PAGE_SCOPED: string }
       media: {
         DEFAULT_MEDIA_RECEIVER_APP_ID: string
         StreamType: { LIVE: string }
@@ -244,7 +244,7 @@ export async function resumeCast(savedId?: string) {
   update(true)
 }
 
-export function loadCast() {
+export function loadCast(fresh = false) {
   if (context) return Promise.resolve(true)
   if (loading) return loading
   if (!window.isSecureContext || !('PresentationRequest' in window)) return Promise.resolve(false)
@@ -264,7 +264,9 @@ export function loadCast() {
       context.setOptions({
         receiverApplicationId: appId || media.DEFAULT_MEDIA_RECEIVER_APP_ID,
         // A second game tab must not automatically publish to the first tab's TV.
-        autoJoinPolicy: customReceiver ? AutoJoinPolicy.TAB_AND_ORIGIN_SCOPED : AutoJoinPolicy.ORIGIN_SCOPED,
+        autoJoinPolicy: fresh ? AutoJoinPolicy.PAGE_SCOPED
+          : customReceiver ? AutoJoinPolicy.TAB_AND_ORIGIN_SCOPED : AutoJoinPolicy.ORIGIN_SCOPED,
+        ...(fresh && { resumeSavedSession: false }),
       })
       resolve(true)
     }
@@ -280,20 +282,42 @@ export function loadCast() {
   })
   return loading
 }
-export async function castScreen(code: string) {
+// Chrome can reject the picker before showing it. Framework versions return
+// either the error code itself or an object. Never show raw SDK data.
+function pickerMessage(error: unknown) {
+  const code = typeof error === 'string' ? error : (error as { code?: string })?.code
+  switch (String(code).toLowerCase()) {
+    case 'cancel':
+      return 'No TV selected. If the list didn’t open, reset Cast.'
+    case 'receiver_unavailable':
+      return 'No compatible TV found. Check that the TV is on and using the same Wi-Fi.'
+    case 'invalid_parameter':
+      return 'The TV picker may already be open. If you can’t see it, reset Cast.'
+    case 'timeout':
+      return 'The TV took too long to respond. Try again or reset Cast.'
+    case 'session_error':
+    case 'channel_error':
+      return 'The TV connection was lost. Reset Cast to reconnect.'
+    default:
+      return 'Couldn’t open the TV list. Try again or reset Cast.'
+  }
+}
+
+export async function castScreen(code: string, signal?: AbortSignal) {
   if (!context) throw new Error('Use Chrome on Android or desktop to cast.')
   resumeId = undefined
   const ticket = ++attempt
   try {
     await context.requestSession()
-  } catch {
-    throw new Error('No TV selected. Check that your device and TV are on the same Wi-Fi.')
+  } catch (error) {
+    throw new Error(pickerMessage(error))
   }
+  if (signal?.aborted || ticket !== attempt) return
   const session = context.getCurrentSession()
-  if (!session || ticket !== attempt) throw new Error('Choose a Chromecast device and try again.')
+  if (!session) throw new Error('No TV connected. Try again or reset Cast.')
   if (customReceiver) {
     const alive = await checkReceiver(session, ticket)
-    if (ticket !== attempt) throw new Error('The Cast session ended. Choose your TV again.')
+    if (ticket !== attempt || signal?.aborted) return
     if (!alive) {
       endSession()
       throw new Error('The TV didn’t respond. Choose your TV again or use the browser TV view.')
@@ -314,19 +338,24 @@ export async function castScreen(code: string) {
     if (media.HlsSegmentFormat) info.hlsSegmentFormat = media.HlsSegmentFormat.TS
     if (media.HlsVideoSegmentFormat) info.hlsVideoSegmentFormat = media.HlsVideoSegmentFormat.MPEG2_TS
     await session.loadMedia(new media.LoadRequest(info))
-    update(true)
+    if (!signal?.aborted && ticket === attempt) update(true)
   } catch {
     if (ticket === attempt) endSession()
     throw new Error('The TV couldn’t load the stream. Open the TV view in Chrome and cast that tab instead.')
   }
 }
-function endSession() {
+function endSession(stop = true) {
   update(false)
   try {
-    context?.endCurrentSession(true)
+    context?.endCurrentSession(stop)
   } catch {
     // Even a stale SDK session must not trap the user on Stop casting.
   }
+}
+// The SDK may still own a stale route even though the game has no display.
+// Detach this sender without stopping another device's session.
+export function detachCast() {
+  endSession(false)
 }
 export function stopCast() {
   if (connected) endSession()

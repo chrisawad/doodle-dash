@@ -452,6 +452,9 @@ test('two phones sync with TV, resume, and credit both spoken and typed guesses'
 
 type CastProbe = Window & {
   tv: {
+    policy: string
+    picker?: 'reject' | 'hang'
+    select?: () => void
     connected: boolean
     noReply: boolean
     blockNext: boolean
@@ -465,6 +468,9 @@ type CastProbe = Window & {
 }
 
 async function mockCastSession(page: Page) {
+  await page.addInitScript(() => {
+    if (!('PresentationRequest' in window)) Object.assign(window, { PresentationRequest: class {} })
+  })
   await page.route('https://www.gstatic.com/cv/js/sender/v1/cast_sender.js*', (route) =>
     route.fulfill({
       contentType: 'application/javascript',
@@ -506,8 +512,14 @@ async function mockCastSession(page: Page) {
           }
         }
         const context = {
-          setOptions() {}, addEventListener(_, listener) { this.listener = listener },
-          async requestSession() { tv.connected = true; sessionId++ },
+          setOptions(options) { tv.policy = options.autoJoinPolicy },
+          addEventListener(_, listener) { this.listener = listener },
+          async requestSession() {
+            if (tv.picker === 'reject') throw 'invalid_parameter'
+            if (tv.picker === 'hang') await new Promise(resolve => tv.select = resolve)
+            tv.connected = true
+            sessionId++
+          },
           getCurrentSession() { return tv.connected ? session : null },
           endCurrentSession() { tv.stops++; throw new Error('Stale Cast session') }
         }
@@ -515,7 +527,7 @@ async function mockCastSession(page: Page) {
           CastContextEventType: { SESSION_STATE_CHANGED: 'sessionstatechanged' } } }
         window.chrome ??= {}
         window.chrome.cast = {
-          AutoJoinPolicy: {}, media: {},
+          AutoJoinPolicy: { PAGE_SCOPED: 'test-page', TAB_AND_ORIGIN_SCOPED: 'test-tab' }, media: {},
           requestSessionById(id) {
             if (id !== 'test-1' || sessionId) return
             sessionId = 1
@@ -529,12 +541,9 @@ async function mockCastSession(page: Page) {
   )
 }
 
-test('a saved Cast session restores after reload and releases an unresponsive TV', async ({ page }) => {
+async function openDrawingCast(page: Page) {
   test.skip(!pages, 'Direct Cast uses the Pages receiver.')
   await mockCastSession(page)
-  await page.addInitScript(() => {
-    if (!('PresentationRequest' in window)) Object.assign(window, { PresentationRequest: class {} })
-  })
   await page.goto(root)
   await page.getByPlaceholder('Player 1').fill('Rey')
   await page.getByPlaceholder('Player 2').fill('Sky')
@@ -543,9 +552,105 @@ test('a saved Cast session restores after reload and releases an unresponsive TV
   await draw(page)
   await press(page, 'Cast to TV')
   test.skip(await page.getByText(/Open the TV view in desktop Chrome/).isVisible(), 'No Cast ID in this build.')
+  await expect(page.getByRole('button', { name: 'Choose Chromecast' })).toBeEnabled()
+  await savedDrawing(page, 'local')
+}
+
+async function failPicker(page: Page, mode: 'reject' | 'hang') {
+  await page.evaluate((mode) => {
+    const { tv } = window as unknown as CastProbe
+    tv.picker = mode
+  }, mode)
+  await press(page, 'Choose Chromecast')
+  const reset = page.getByRole('button', { name: 'Reset Cast', exact: true })
+  if (mode === 'hang') {
+    await expect(reset).toBeHidden()
+    await page.clock.fastForward(6100)
+  }
+  await expect(reset).toBeVisible()
+}
+
+for (const mode of ['reject', 'hang'] as const) {
+  const problem = mode === 'reject' ? 'repeated picker rejection' : 'a stuck picker'
+  test(`Reset Cast keeps the drawing after ${problem}`, async ({ page }) => {
+    if (mode === 'hang') await page.clock.install()
+    await openDrawingCast(page)
+    await failPicker(page, mode)
+    if (mode === 'reject') {
+      await expect(page.getByRole('dialog').getByRole('alert')).toContainText('already be open')
+      await press(page, 'Try again')
+      await expect(page.getByRole('dialog').getByRole('alert')).toContainText('Attempt 2')
+      await expect(page.getByRole('button', { name: 'Reset Cast' })).toBeVisible()
+    }
+    const tvCode = await page.getByRole('dialog').locator('.room-code').innerText()
+    await Promise.all([page.waitForEvent('domcontentloaded'), press(page, 'Reset Cast')])
+    await expect(page.getByRole('dialog', { name: 'Cast to TV' })).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Choose Chromecast' })).toBeEnabled()
+    await expect(page.getByRole('dialog').locator('.room-code')).toHaveText(tvCode)
+    expect(await page.evaluate(() => (window as unknown as CastProbe).tv.policy)).toBe('test-page')
+    await expect.poll(() => marked(page)).toBe(true)
+    await press(page, 'Choose Chromecast')
+    await expect(page.getByRole('button', { name: 'TV connected' })).toBeVisible()
+    await expect.poll(() => page.evaluate(() => (window as unknown as CastProbe).tv.restored)).toBe(true)
+  })
+}
+
+test('Reset Cast before play restores setup options and reopens the dialog only once', async ({ page }) => {
+  test.skip(!pages, 'Direct Cast uses the Pages receiver.')
+  await mockCastSession(page)
+  await page.goto(root)
+  await page.locator('label[for=create]').click()
+  await page.locator('label[for=public]').click()
+  await oneRound(page)
+  await page.locator('#seconds').fill('123')
+  await press(page, 'Cast to TV')
+  test.skip(await page.getByText(/Open the TV view in desktop Chrome/).isVisible(), 'No Cast ID in this build.')
+  await expect(page.getByRole('button', { name: 'Choose Chromecast' })).toBeEnabled()
+  await failPicker(page, 'reject')
+  await Promise.all([page.waitForEvent('domcontentloaded'), press(page, 'Reset Cast')])
+  await expect(page.getByRole('button', { name: 'Choose Chromecast' })).toBeEnabled()
+  await press(page, 'Close')
+  await expect(page.locator('#public')).toBeChecked()
+  await expect(page.locator('#hard')).toBeChecked()
+  await expect(page.locator('#rounds')).toHaveText('1')
+  await expect(page.locator('#seconds')).toHaveValue('123')
+  await page.reload()
+  await expect(page.getByRole('button', { name: 'Start game' })).toBeVisible()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+})
+
+test('a slow picker can still finish after Reset Cast appears', async ({ page }) => {
+  await page.clock.install()
+  await openDrawingCast(page)
+  await failPicker(page, 'hang')
+  await page.evaluate(() => (window as unknown as CastProbe).tv.select!())
+  await expect(page.getByRole('button', { name: 'TV connected' })).toBeVisible()
+  await expect.poll(() => marked(page)).toBe(true)
+})
+
+test('blocked session storage leaves the game open and Cast retryable', async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(window, 'sessionStorage', {
+      get() { throw new DOMException('Blocked', 'SecurityError') },
+    })
+  })
+  await openDrawingCast(page)
+  await failPicker(page, 'reject')
+  await press(page, 'Reset Cast')
+  await expect(page.getByRole('dialog').getByRole('alert')).toContainText(/your game/i)
+  await page.evaluate(() => {
+    const { tv } = window as unknown as CastProbe
+    delete tv.picker
+  })
+  await press(page, 'Try again')
+  await expect(page.getByRole('button', { name: 'TV connected' })).toBeVisible()
+  await expect.poll(() => marked(page)).toBe(true)
+})
+
+test('a saved Cast session restores after reload and releases an unresponsive TV', async ({ page }) => {
+  await openDrawingCast(page)
   await press(page, 'Choose Chromecast')
   await expect(page.getByRole('button', { name: 'TV connected' })).toBeVisible()
-  await savedDrawing(page, 'local')
   await page.reload()
   await expect(page.getByRole('button', { name: 'TV connected' })).toBeVisible()
   await expect.poll(() => page.evaluate(() => (window as unknown as CastProbe).tv.restored)).toBe(true)
@@ -585,7 +690,6 @@ test('a guest casting moves both phones’ game sounds to TV and recovers the bo
           tones.push(this.frequency.value)
           start.call(this, when)
         }
-        if (!('PresentationRequest' in window)) Object.assign(window, { PresentationRequest: class {} })
       })
     }
     await mockCastSession(guest)

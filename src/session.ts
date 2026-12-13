@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from 'react'
-import { castActive, castSessionId, customReceiver, onCast, resumeCast, sendDisplay, stopCast } from './cast.ts'
+import { castActive, castSessionId, customReceiver, detachCast, onCast, resumeCast, sendDisplay, stopCast } from './cast.ts'
 import { routeGameAudio } from './sound.ts'
+import type { SetupDraft } from './Setup.tsx'
 import { addInk } from './Board.tsx'
 import {
   createGame,
@@ -11,7 +12,7 @@ import {
   type Game,
 } from './game.ts'
 import type { Ink, Join, Request, Response, Role, Stroke } from './protocol.ts'
-import { checkpoint, forget, read, recover, refreshBackup, remember, rememberCast } from './recovery.ts'
+import { checkpoint, forget, read, recover, refreshBackup, remember, rememberCast, savedInTab } from './recovery.ts'
 
 type Status = 'idle' | 'connecting' | 'connected' | 'reconnecting'
 type Session = {
@@ -295,6 +296,9 @@ export function connect(request: Join) {
     return
   }
   if (request.type === 'mirror') {
+    // A reset reopens the dialog before recovery necessarily owns the tab.
+    // Let restore() reclaim the original browser TV code after taking the lock.
+    if (castRestart && !location.search && read('dd-screen')) return
     if (!mirror.handshake) mirror.open(request)
   } else if (!room.handshake) room.open(request)
 }
@@ -361,6 +365,37 @@ function persistDrawing() {
 export function retryRoom() {
   room.resume()
 }
+
+const resetKey = 'dd-reset-cast'
+export const castRestart = read<{ draft?: SetupDraft }>(resetKey)
+if (castRestart) remember(resetKey, null)
+
+// A hung native picker belongs to the page's CastContext. A new document
+// gives the user a clean picker, without sending a leave or losing the game.
+export function resetCast(draft?: SetupDraft) {
+  if (!navigator.onLine) return 'Reconnect to the internet before resetting Cast.'
+  if (current.status === 'reconnecting' || current.status === 'connecting')
+    return 'Wait for your game to reconnect before resetting Cast.'
+  persistDrawing()
+  room.peer?.save()
+  mirror.peer?.save()
+  refreshBackup()
+  const seat = room.handshake
+  const needs = current.game && current.seat === null ? ['dd-local'] : []
+  if (seat?.type === 'resume') {
+    needs.push('dd-seat')
+    if (seat.token.startsWith('host-')) needs.push('doodle-dash-v1-' + seat.code)
+  }
+  remember(resetKey, { draft })
+  if (!savedInTab(resetKey) || !needs.every(savedInTab)) {
+    remember(resetKey, null)
+    return 'Can’t safely reload your game. Keep playing or use the browser TV view.'
+  }
+  detachCast()
+  location.reload()
+  return ''
+}
+
 export function restore(query: URLSearchParams) {
   let hiddenAt = 0
   function suspend() {
@@ -398,7 +433,7 @@ export function restore(query: URLSearchParams) {
   const invite = query.get('join')?.toUpperCase() ?? null
   const screen = read<Join>('dd-screen')
   const restoring = recover(invite, ({ seat, local, castId }) => {
-    if (castId) void resumeCast(castId)
+    if (castId && !castRestart) void resumeCast(castId)
     if (seat) {
       remember('dd-seat', seat)
       room.open(seat, true)
