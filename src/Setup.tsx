@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react'
+import { useEffect, useState, type FormEvent } from 'react'
 import {
   ArrowRight,
   ArrowLeft,
@@ -23,18 +23,26 @@ import { Face, Star } from './Art.tsx'
 import { KidsSwitch } from './Kids.tsx'
 
 type Mode = 'local' | 'create' | 'join' | 'watch'
-type NameField = 'p1' | 'p2' | 'private' | 'public'
+type NameField = 'player' | 'p2'
 const namePrefix = 'dd-name:'
 function loadNames() {
-  const names = { p1: '', p2: '', private: '', public: '' }
+  const names = { player: '', p2: '' }
   try {
-    for (const field of Object.keys(names) as NameField[]) {
-      names[field] = localStorage.getItem(namePrefix + field)?.slice(0, 16) ?? ''
-    }
+    names.player = localStorage.getItem(namePrefix + 'player')?.slice(0, 16) ?? ''
+    names.p2 = localStorage.getItem(namePrefix + 'p2')?.slice(0, 16) ?? ''
   } catch {
     // Storage can be disabled in private browsing.
   }
   return names
+}
+
+function clearOldNames() {
+  try {
+    // Start the shared setting blank instead of choosing a former identity.
+    for (const key of ['p1', 'private', 'public']) localStorage.removeItem(namePrefix + key)
+  } catch {
+    // Old keys are never read, even if storage is unavailable.
+  }
 }
 
 const submitLabels = {
@@ -142,9 +150,9 @@ export function Setup({ mode, onMode }: { mode: Mode; onMode: (mode: Mode) => vo
   const watch = mode === 'watch'
   const joining = mode === 'join' || watch
   const publicGame = mode === 'create' && visibility === 'public'
-  // Never prefill a public nickname from a private game.
-  const nameFields: NameField[] = local ? ['p1', 'p2'] : [publicGame ? 'public' : 'private']
+  const nameFields: NameField[] = local ? ['player', 'p2'] : ['player']
   const [savedNames, setSavedNames] = useState(loadNames)
+  useEffect(clearOldNames, [])
   function remember(field: NameField, value: string) {
     setSavedNames((current) => ({ ...current, [field]: value }))
     try {
@@ -280,7 +288,7 @@ export function Setup({ mode, onMode }: { mode: Mode; onMode: (mode: Mode) => vo
           <legend>{local ? 'Players' : nameLabel}</legend>
           {publicGame && (
             <p className="public-hint" id="public-hint">
-              Other players see your nickname, drawings and guesses.
+              Other players see this name, your drawings and guesses. Use a nickname.
             </p>
           )}
           <div className="names">
