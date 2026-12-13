@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { useState, type FormEvent } from 'react'
 import {
   ArrowRight,
   ArrowLeft,
@@ -34,15 +34,6 @@ function loadNames() {
     // Storage can be disabled in private browsing.
   }
   return names
-}
-
-function clearOldNames() {
-  try {
-    // Start the shared setting blank instead of choosing a former identity.
-    for (const key of ['p1', 'private', 'public']) localStorage.removeItem(namePrefix + key)
-  } catch {
-    // Old keys are never read, even if storage is unavailable.
-  }
 }
 
 const submitLabels = {
@@ -152,7 +143,6 @@ export function Setup({ mode, onMode }: { mode: Mode; onMode: (mode: Mode) => vo
   const publicGame = mode === 'create' && visibility === 'public'
   const nameFields: NameField[] = local ? ['player', 'p2'] : ['player']
   const [savedNames, setSavedNames] = useState(loadNames)
-  useEffect(clearOldNames, [])
   function remember(field: NameField, value: string) {
     setSavedNames((current) => ({ ...current, [field]: value }))
     try {

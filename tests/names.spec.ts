@@ -49,33 +49,15 @@ test('Player 1 carries across private and public games while Player 2 stays sepa
   await expect(second).toHaveValue('Jo')
 })
 
-test('old names are discarded and one new name is shared until cleared', async ({ page }) => {
+test('clearing the saved name from an invite persists without clearing Player 2', async ({ page }) => {
   await page.goto(root)
   const first = page.getByPlaceholder('Player 1')
   const second = page.getByPlaceholder('Player 2')
   const privateName = page.getByPlaceholder('Enter your name')
-  const nickname = page.getByPlaceholder('Enter a nickname')
   await page.evaluate(() => {
-    localStorage.setItem('dd-name:p1', 'Ari')
-    localStorage.setItem('dd-name:private', 'Lee')
-    localStorage.setItem('dd-name:public', 'Fox')
+    localStorage.setItem('dd-name:player', 'Sam')
     localStorage.setItem('dd-name:p2', 'Jo')
   })
-  await page.reload()
-  await expect(first).toHaveValue('')
-  await expect(second).toHaveValue('Jo')
-  expect(await page.evaluate(() =>
-    ['p1', 'private', 'public'].map((key) => localStorage.getItem('dd-name:' + key)),
-  )).toEqual([null, null, null])
-  await page.locator('label[for=create]').click()
-  await expect(privateName).toHaveValue('')
-  await page.locator('label[for=public]').click()
-  await expect(nickname).toHaveValue('')
-  await nickname.fill('Sam')
-  await page.locator('label[for=private]').click()
-  await expect(privateName).toHaveValue('Sam')
-  await page.locator('label[for=local]').click()
-  await expect(first).toHaveValue('Sam')
   await page.goto(root + '?join=ABCDE')
   await expect(privateName).toHaveValue('Sam')
   await privateName.clear()
