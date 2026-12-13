@@ -49,6 +49,7 @@ type Room = {
   host?: Pick<Game, 'rounds' | 'difficulty' | 'turnSeconds'> & { name: string }
   tokens: Map<string, Role>
   clients: Map<WebSocket, Role>
+  casting: WeakSet<WebSocket>
   game: Game | null
   strokes: Stroke[]
   coordinates: number
@@ -71,6 +72,14 @@ function roster(game: Game) {
   return [...game.names, ...(game.queue ?? [])]
 }
 
+// A resumed seat gets a new connection and must signal its own Cast session.
+function hasCastAudio(room: Room) {
+  for (const client of room.clients.keys()) {
+    if (room.casting.has(client) && client.readyState === WebSocket.OPEN) return true
+  }
+  return false
+}
+
 function presence(room: Room) {
   const roles = [...room.clients.values()]
   const count = room.game ? roster(room.game).length : 2
@@ -79,14 +88,18 @@ function presence(room: Room) {
     (_, i) => roles.includes(i) || (i === 0 && roles.includes('mirror')),
   )
   const viewers = roles.filter((role) => role === 'tv').length
-  for (const client of room.clients.keys()) send(client, { type: 'presence', players, viewers })
+  const castAudio = hasCastAudio(room)
+  for (const client of room.clients.keys()) send(client, { type: 'presence', players, viewers, castAudio })
 }
 
 function snapshot(room: Room, socket: WebSocket, role: Role) {
   const seat = typeof role === 'number' ? role : undefined
   const game =
     room.game && publicGame(room.game, seat !== undefined && seat < room.game.names.length ? seat : 'tv')
-  send(socket, { type: 'state', game, seat, invite: room.invite, strokes: room.strokes, now: Date.now() })
+  send(socket, {
+    type: 'state', game, seat, invite: room.invite, strokes: room.strokes, now: Date.now(),
+    castAudio: hasCastAudio(room),
+  })
 }
 
 function sync(room: Room) {
@@ -256,6 +269,15 @@ function update(room: Room) {
 }
 
 function play(room: Room, socket: WebSocket, role: Role, data: Request) {
+  if (data.type === 'castAudio') {
+    if (room.public || role === 'tv' || typeof data.active !== 'boolean') return
+    if (room.casting.has(socket) === data.active) return
+    const wasActive = hasCastAudio(room)
+    if (data.active) room.casting.add(socket)
+    else room.casting.delete(socket)
+    if (hasCastAudio(room) !== wasActive) presence(room)
+    return
+  }
   const game = room.game
   if (role === 'tv') return error(socket, 'TV screens can only watch.')
   room.lastActive = Date.now()
@@ -399,6 +421,7 @@ export function createServer() {
         public: data.type === 'create' && data.public === true,
         tokens: new Map(),
         clients: new Map(),
+        casting: new WeakSet(),
         game: null,
         strokes: [],
         coordinates: 0,

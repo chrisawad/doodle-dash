@@ -345,6 +345,7 @@
   const context = framework.CastReceiverContext.getInstance()
   let buffer = null
   let sender = null
+  let stopTimer
   context.addCustomMessageListener(namespace, ({ data, senderId }) => {
     if (!data || (sender && senderId !== sender)) return
     // Report layout and visible geometry to the paired sender without
@@ -385,7 +386,10 @@
         buffer = null
       }
     }
-    if (data && (data.type === 'hello' || data.type === 'publish')) sender = senderId
+    if (data && (data.type === 'hello' || data.type === 'publish')) {
+      clearTimeout(stopTimer)
+      sender = senderId
+    }
     if (data && data.type === 'publish') publish(data)
     else if (data && data.type === 'sound' && sender && senderId === sender) void sound(data)
     else if (data && data.type === 'ink') applyInk(data.ink)
@@ -400,7 +404,14 @@
       scheduledNotes = 0
       publish({ game: null, strokes: [] })
     }
-    if (context.getSenders().length === 0) context.stop()
+    // Clear the board and sound immediately, but give a reloading or sleeping
+    // phone a minute to rejoin. An explicit Stop still ends the Cast session.
+    if (context.getSenders().length === 0) {
+      clearTimeout(stopTimer)
+      stopTimer = setTimeout(() => {
+        if (!sender && context.getSenders().length === 0) context.stop()
+      }, 60_000)
+    }
   })
   context.start({
     uiConfig: { touchScreenOptimizedApp: true },

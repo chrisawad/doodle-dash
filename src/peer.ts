@@ -98,6 +98,9 @@ function scores(data: number[], count: number) {
 }
 
 function validResponse(data: Response, watching = false) {
+  if (data?.type === 'state' || data?.type === 'presence') {
+    if (data.castAudio !== undefined && typeof data.castAudio !== 'boolean') return false
+  }
   switch (data?.type) {
     case 'state': {
       const { game, now, strokes } = data
@@ -172,6 +175,11 @@ function startRoom(host: Host, receive: Receiver, matched: () => void) {
   const clients = new Map<DataConnection, Visitor>()
   const mirror = host.setup.type === 'mirror'
   const isPublic = host.setup.type === 'create' && !!host.setup.public
+  // Only live connections count. A replacement seat or a restored host must
+  // report its own Cast session before it can silence anyone else's phone.
+  let hostCasting = false
+  const casters = new WeakSet<DataConnection>()
+  const castAudio = () => hostCasting || [...clients.keys()].some((client) => casters.has(client))
   let clock: number | undefined
   let saveTimer: number | undefined
   let transferred: Promise<void> | undefined
@@ -193,13 +201,14 @@ function startRoom(host: Host, receive: Receiver, matched: () => void) {
       if (role === 'tv') viewers++
       else players[role] = true
     }
-    const data: Response = { type: 'presence', players, viewers }
+    const data: Response = { type: 'presence', players, viewers, castAudio: castAudio() }
     receive(data)
     for (const client of clients.keys()) sendTo(client, data)
   }
   function state(viewer: Visitor | 0): Response {
     return {
       type: 'state',
+      castAudio: castAudio(),
       game: host.game && publicGame(host.game, viewer),
       seat: viewer === 'tv' ? undefined : viewer,
       invite: mirror ? host.invite : undefined,
@@ -302,6 +311,14 @@ function startRoom(host: Host, receive: Receiver, matched: () => void) {
     if (closed) return
     const index = from ? clients.get(from) : 0
     if (typeof index !== 'number') return
+    if (message.type === 'castAudio') {
+      if (isPublic || typeof message.active !== 'boolean') return
+      if (message.active === (from ? casters.has(from) : hostCasting)) return
+      if (!from) hostCasting = message.active
+      else if (message.active) casters.add(from)
+      else casters.delete(from)
+      return presence()
+    }
     if (message.type === 'leave') {
       if (host.game && !mirror && host.guests.length >= 2) return depart(host.game, index)
       close(true)

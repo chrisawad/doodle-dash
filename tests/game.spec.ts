@@ -450,6 +450,215 @@ test('two phones sync with TV, resume, and credit both spoken and typed guesses'
   await friend.close()
 })
 
+type CastProbe = Window & {
+  tv: {
+    connected: boolean
+    noReply: boolean
+    blockNext: boolean
+    blocked: boolean
+    notes: number[][]
+    replies: number
+    restored: boolean
+    ink: number
+    stops: number
+  }
+}
+
+async function mockCastSession(page: Page) {
+  await page.route('https://www.gstatic.com/cv/js/sender/v1/cast_sender.js*', (route) =>
+    route.fulfill({
+      contentType: 'application/javascript',
+      body: `
+        const tv = window.tv = {
+          connected: false, blockNext: false, blocked: false, notes: [],
+          replies: 0, restored: false, ink: 0, stops: 0
+        }
+        let frame = '', sessionId = 0
+        const listeners = new Set()
+        const session = {
+          getSessionId() { return 'test-' + sessionId },
+          addMessageListener(ns, fn) { listeners.add(fn) },
+          removeMessageListener(ns, fn) { listeners.delete(fn) },
+          async sendMessage(ns, data) {
+            if (data.type === 'part') {
+              frame = (data.start ? '' : frame) + data.data
+              if (!data.end) return
+              data = JSON.parse(frame)
+            }
+            if (data.type === 'getDisplayStatus' && !tv.noReply) {
+              const reply = JSON.stringify({ type: 'displayStatus', requestId: data.requestId })
+              for (const fn of listeners) {
+                tv.replies++
+                fn(ns, reply)
+              }
+            }
+            if (data.type === 'sound' && data.notes.length) tv.notes.push(data.notes)
+            if (data.type === 'ink') tv.ink++
+            if (data.type === 'publish' && data.game?.phase === 'drawing') {
+              if (tv.blockNext) {
+                tv.blockNext = false
+                tv.blocked = true
+                return new Promise(() => {})
+              }
+              if (data.game.word === '' && data.strokes.length === 1 &&
+                  data.strokes[0].points.length > 2) tv.restored = true
+            }
+          }
+        }
+        const context = {
+          setOptions() {}, addEventListener(_, listener) { this.listener = listener },
+          async requestSession() { tv.connected = true; sessionId++ },
+          getCurrentSession() { return tv.connected ? session : null },
+          endCurrentSession() { tv.stops++; throw new Error('Stale Cast session') }
+        }
+        window.cast = { framework: { CastContext: { getInstance: () => context },
+          CastContextEventType: { SESSION_STATE_CHANGED: 'sessionstatechanged' } } }
+        window.chrome ??= {}
+        window.chrome.cast = {
+          AutoJoinPolicy: {}, media: {},
+          requestSessionById(id) {
+            if (id !== 'test-1' || sessionId) return
+            sessionId = 1
+            tv.connected = true
+            context.listener({sessionState: 'SESSION_RESUMED'})
+          }
+        }
+        window.__onGCastApiAvailable(true)
+      `,
+    }),
+  )
+}
+
+test('a saved Cast session restores after reload and releases an unresponsive TV', async ({ page }) => {
+  test.skip(!pages, 'Direct Cast uses the Pages receiver.')
+  await mockCastSession(page)
+  await page.addInitScript(() => {
+    if (!('PresentationRequest' in window)) Object.assign(window, { PresentationRequest: class {} })
+  })
+  await page.goto(root)
+  await page.getByPlaceholder('Player 1').fill('Rey')
+  await page.getByPlaceholder('Player 2').fill('Sky')
+  await press(page, 'Start game')
+  await pick(page)
+  await draw(page)
+  await press(page, 'Cast to TV')
+  test.skip(await page.getByText(/Open the TV view in desktop Chrome/).isVisible(), 'No Cast ID in this build.')
+  await press(page, 'Choose Chromecast')
+  await expect(page.getByRole('button', { name: 'TV connected' })).toBeVisible()
+  await savedDrawing(page, 'local')
+  await page.reload()
+  await expect(page.getByRole('button', { name: 'TV connected' })).toBeVisible()
+  await expect.poll(() => page.evaluate(() => (window as unknown as CastProbe).tv.restored)).toBe(true)
+  await page.evaluate(() => {
+    const { tv } = window as unknown as CastProbe
+    tv.noReply = true
+    document.dispatchEvent(new Event('visibilitychange'))
+  })
+  await expect(page.getByRole('button', { name: 'Cast to TV' })).toBeVisible({ timeout: 10_000 })
+  await press(page, 'Cast to TV')
+  await expect(page.getByRole('button', { name: 'Choose Chromecast' })).toBeEnabled()
+  expect(await page.evaluate(() => sessionStorage.getItem('dd-cast'))).toBeNull()
+})
+
+test('a guest casting moves both phones’ game sounds to TV and recovers the board after sleep', async ({
+  page: host,
+  browser,
+  baseURL,
+}) => {
+  test.skip(!pages, 'Direct Cast uses the Pages receiver.')
+  test.setTimeout(60_000)
+  const guest = await browser.newPage({ baseURL })
+  const phones = [host, guest]
+  const notes = (page: Page) =>
+    page.evaluate(() => (window as typeof window & { tones: number[] }).tones)
+  const cast = () => guest.evaluate(() => (window as unknown as CastProbe).tv)
+  const packets = async () => (await cast()).notes
+  try {
+    await prepare(guest)
+    for (const phone of phones) {
+      await mockSpeech(phone)
+      await phone.addInitScript(() => {
+        const tones: number[] = []
+        Object.assign(window, { tones })
+        const start = OscillatorNode.prototype.start
+        OscillatorNode.prototype.start = function (when) {
+          tones.push(this.frequency.value)
+          start.call(this, when)
+        }
+        if (!('PresentationRequest' in window)) Object.assign(window, { PresentationRequest: class {} })
+      })
+    }
+    await mockCastSession(guest)
+    await host.goto(root)
+    await host.getByText('2–8 phones').click()
+    await host.getByPlaceholder('Enter your name').fill('Ana')
+    await press(host, 'Create room')
+    await guest.goto(root + '?join=' + (await host.locator('.room-code').innerText()))
+    await guest.getByPlaceholder('Enter your name').fill('Ben')
+    await guest.locator('label[for=kids]').click()
+    await press(guest, 'Join game')
+    await expect(guest.getByText('Ana is picking a word…')).toBeVisible()
+    await press(guest, 'Cast to TV')
+    const dialog = guest.getByRole('dialog', { name: 'Cast to TV' })
+    await expect(dialog).toBeVisible()
+    test.skip(await dialog.getByText(/Open the TV view in desktop Chrome/).isVisible(), 'No Cast ID in this build.')
+    await press(guest, 'Choose Chromecast')
+    await expect(dialog).toBeHidden()
+
+    await pick(host)
+    await press(host, 'Guessed it!')
+    const firstTurn = [[440, 660], [523, 660, 784, 1047]]
+    await expect.poll(packets).toEqual(firstTurn)
+    await press(guest, 'Next turn')
+    await press(guest, 'I’m ready')
+    const word = await guest.locator('.word-label').first().innerText()
+    await guest.locator('.speak-word').first().click()
+    await expect.poll(() => speechCalls(guest)).toEqual([word])
+    expect(await speechCalls(host)).toEqual([])
+    expect(await packets()).toEqual(firstTurn)
+    await guest.evaluate(() => {
+      ;(window as unknown as CastProbe).tv.blockNext = true
+    })
+    await guest.locator('.pick-word').first().click()
+    const castNotes = [...firstTurn, [440, 660]]
+    await expect.poll(packets).toEqual(castNotes)
+    for (const phone of phones) expect(await notes(phone)).toEqual([])
+
+    // The SDK never resolves the original drawing send. Wake must bypass that
+    // backlog, check the same receiver, and replace its board from local ink.
+    await expect.poll(async () => (await cast()).blocked).toBe(true)
+    await draw(guest)
+    await expect.poll(() => marked(host)).toBe(true)
+    const before = await cast()
+    expect(before.restored).toBe(false)
+    await guest.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })))
+    await expect.poll(async () => (await cast()).replies).toBeGreaterThan(before.replies)
+    await expect.poll(async () => (await cast()).restored).toBe(true)
+    const ink = (await cast()).ink
+    await press(guest, 'Drawing area')
+    await expect.poll(async () => (await cast()).ink).toBeGreaterThan(ink)
+
+    // A TV may disconnect during sleep without sending SESSION_ENDED.
+    await guest.evaluate(() => {
+      ;(window as unknown as CastProbe).tv.connected = false
+      document.dispatchEvent(new Event('visibilitychange'))
+    })
+    await press(guest, 'Cast to TV')
+    await press(guest, 'Choose Chromecast')
+    await expect(dialog).toBeHidden()
+    await press(guest, 'TV connected')
+    await press(guest, 'Stop casting')
+    await expect(guest.getByRole('button', { name: 'Choose Chromecast' })).toBeVisible()
+    expect((await cast()).stops).toBe(1)
+    await press(guest, 'Close')
+    await press(guest, 'Guessed it!')
+    for (const phone of phones) await expect.poll(() => notes(phone)).toEqual([523, 660, 784, 1047])
+    expect(await packets()).toEqual(castNotes)
+  } finally {
+    await guest.close()
+  }
+})
+
 test('a remote player leaving ends the private TV session before another game can start', async ({
   page,
   browser,

@@ -17,13 +17,14 @@ export type Request =
   | Join
   | { type: 'action'; action: Action }
   | { type: 'ink'; ink: Ink }
+  | { type: 'castAudio'; active: boolean }
   | { type: 'publish'; now?: number; game: Game | null; strokes: Stroke[]; invite?: string }
   | { type: 'replay' }
   | { type: 'leave' }
 export type Response =
   | { type: 'welcome'; code: string; role: Role; token: string; public?: boolean }
-  | { type: 'state'; game: Game | null; strokes: Stroke[]; now: number; seat?: number; invite?: string }
-  | { type: 'presence'; players: boolean[]; viewers: number }
+  | { type: 'state'; game: Game | null; strokes: Stroke[]; now: number; seat?: number; invite?: string; castAudio?: boolean }
+  | { type: 'presence'; players: boolean[]; viewers: number; castAudio?: boolean }
   | { type: 'ink'; ink: Ink } // all except sender
   | { type: 'miss'; text: string } // wrong guess (active players only)
   | { type: 'error'; message: string; fatal: boolean }

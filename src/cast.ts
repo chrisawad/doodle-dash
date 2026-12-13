@@ -7,7 +7,11 @@ const appId = import.meta.env.VITE_CAST_APP_ID?.trim()
 export const customReceiver = Boolean(appId)
 const namespace = 'urn:x-cast:com.doodledash.display'
 type DisplayMessage = Extract<Request, { type: 'publish' | 'ink' }> & { qr?: string }
+type Reply = (namespace: string, data: string | { type?: string; requestId?: number }) => void
 type CastSession = {
+  getSessionId(): string
+  addMessageListener(namespace: string, listener: Reply): void
+  removeMessageListener(namespace: string, listener: Reply): void
   loadMedia(request: unknown): Promise<void>
   sendMessage(namespace: string, data: object): Promise<void>
 }
@@ -34,6 +38,7 @@ type Sender = {
   }
   chrome: {
     cast: {
+      requestSessionById?(sessionId: string): void
       AutoJoinPolicy: { ORIGIN_SCOPED: string; TAB_AND_ORIGIN_SCOPED: string }
       media: {
         DEFAULT_MEDIA_RECEIVER_APP_ID: string
@@ -52,6 +57,8 @@ let context: CastContext | undefined
 let loading: Promise<boolean> | undefined
 let connected = false
 let display: CastSession | null = null
+let resumeId: string | undefined
+let attempt = 0
 class SendQueue {
   pending = Promise.resolve()
   extension?: number[]
@@ -60,15 +67,23 @@ class SendQueue {
 }
 let queue = new SendQueue()
 const changes = new Set<() => void>()
-function update(value: boolean) {
+function resetQueue() {
   clearTimeout(queue.correction)
   queue = new SendQueue()
+}
+function update(value: boolean) {
+  attempt++
+  resetQueue()
   if (!value) display = null
+  resumeId = undefined
   connected = value
   changes.forEach((cb) => cb())
 }
 export function castActive() {
   return connected
+}
+export function castSessionId() {
+  return display?.getSessionId()
 }
 export function onCast(cb: () => void) {
   changes.add(cb)
@@ -148,11 +163,89 @@ function enqueue(
       }
     })
     .catch(() => {
-      if (current()) stopCast()
+      // Mobile browsers can reject sends while freezing the page. The wake
+      // check will replace the board, so don't end a working TV session here.
+      if (current() && !document.hidden) stopCast()
     })
 }
 
+// A mobile browser can retain a session object even after losing its receiver.
+// Probe outside the drawing queue, which may itself be waiting on a frozen send.
+function checkReceiver(session: CastSession, requestId: number) {
+  return new Promise<boolean>((resolve) => {
+    const timeout = window.setTimeout(() => done(false), 5000)
+    const reply: Reply = (name, message) => {
+      if (name !== namespace) return
+      try {
+        const data = typeof message === 'string' ? JSON.parse(message) : message
+        if (data?.type === 'displayStatus' && data.requestId === requestId) done(true)
+      } catch {
+        // Ignore unrelated messages.
+      }
+    }
+    function done(ok: boolean) {
+      clearTimeout(timeout)
+      resolve(ok)
+      try {
+        session.removeMessageListener(namespace, reply)
+      } catch {
+        // The session may already have ended.
+      }
+    }
+    try {
+      session.addMessageListener(namespace, reply)
+      void session.sendMessage(namespace, { type: 'hello' })
+        .then(() => {
+          if (requestId === attempt) return session.sendMessage(namespace, { type: 'getDisplayStatus', requestId })
+        })
+        .catch(() => done(false))
+    } catch {
+      done(false)
+    }
+  })
+}
+
+export async function resumeCast(savedId?: string) {
+  if (!customReceiver) return
+  if (savedId) resumeId = savedId
+  const expected = castSessionId() || resumeId
+  if (!display && !expected) return
+  // A delayed failure from before sleep must not end the session during the probe.
+  resetQueue()
+  const ticket = ++attempt
+  if (!context && !(await loadCast())) return
+  if (ticket !== attempt || !context) return
+  let session: CastSession | null
+  try {
+    session = context.getCurrentSession()
+  } catch {
+    return update(false)
+  }
+  if (!session) {
+    // Release the chooser immediately. Chrome can still rediscover the exact
+    // same session asynchronously after a cold start or a network change.
+    if (display) update(false)
+    if (expected) {
+      resumeId = expected
+      try {
+        sender.chrome.cast.requestSessionById?.(expected)
+      } catch {
+        // Continue with manual selection.
+      }
+    }
+    return
+  }
+  if (expected && session.getSessionId() !== expected) return update(false)
+  const alive = await checkReceiver(session, ticket)
+  if (ticket !== attempt || document.hidden) return
+  if (!alive) return endSession()
+  display = session
+  // Reset stale sends and publish a fresh, TV-safe game and board snapshot.
+  update(true)
+}
+
 export function loadCast() {
+  if (context) return Promise.resolve(true)
   if (loading) return loading
   if (!window.isSecureContext || !('PresentationRequest' in window)) return Promise.resolve(false)
   loading = new Promise<boolean>((resolve) => {
@@ -163,17 +256,15 @@ export function loadCast() {
       const { framework } = sender.cast
       const { media, AutoJoinPolicy } = sender.chrome.cast
       context = framework.CastContext.getInstance()
+      context.addEventListener(framework.CastContextEventType.SESSION_STATE_CHANGED, (e) => {
+        if (e.sessionState === 'SESSION_ENDED' && (connected || resumeId)) update(false)
+        if (e.sessionState === 'SESSION_RESUMED' || (resumeId && e.sessionState === 'SESSION_STARTED'))
+          void resumeCast()
+      })
       context.setOptions({
         receiverApplicationId: appId || media.DEFAULT_MEDIA_RECEIVER_APP_ID,
         // A second game tab must not automatically publish to the first tab's TV.
         autoJoinPolicy: customReceiver ? AutoJoinPolicy.TAB_AND_ORIGIN_SCOPED : AutoJoinPolicy.ORIGIN_SCOPED,
-      })
-      context.addEventListener(framework.CastContextEventType.SESSION_STATE_CHANGED, (e) => {
-        if (e.sessionState === 'SESSION_ENDED') update(false)
-        if (customReceiver && e.sessionState === 'SESSION_RESUMED') {
-          display = context?.getCurrentSession() ?? null
-          update(Boolean(display))
-        }
       })
       resolve(true)
     }
@@ -184,23 +275,28 @@ export function loadCast() {
     script.onerror = () => resolve(false)
     document.head.append(script)
   })
+  void loading.then((available) => {
+    if (!available) loading = undefined
+  })
   return loading
 }
 export async function castScreen(code: string) {
   if (!context) throw new Error('Use Chrome on Android or desktop to cast.')
+  resumeId = undefined
+  const ticket = ++attempt
   try {
     await context.requestSession()
   } catch {
     throw new Error('No TV selected. Check that your device and TV are on the same Wi-Fi.')
   }
   const session = context.getCurrentSession()
-  if (!session) throw new Error('Choose a Chromecast device and try again.')
+  if (!session || ticket !== attempt) throw new Error('Choose a Chromecast device and try again.')
   if (customReceiver) {
-    try {
-      await session.sendMessage(namespace, { type: 'hello' })
-    } catch (cause) {
-      context.endCurrentSession(true)
-      throw new Error('The TV couldn’t open Doodle Dash. Try the browser TV view instead.', { cause })
+    const alive = await checkReceiver(session, ticket)
+    if (ticket !== attempt) throw new Error('The Cast session ended. Choose your TV again.')
+    if (!alive) {
+      endSession()
+      throw new Error('The TV didn’t respond. Choose your TV again or use the browser TV view.')
     }
     display = session
     update(true)
@@ -220,11 +316,19 @@ export async function castScreen(code: string) {
     await session.loadMedia(new media.LoadRequest(info))
     update(true)
   } catch {
-    context.endCurrentSession(true)
+    if (ticket === attempt) endSession()
     throw new Error('The TV couldn’t load the stream. Open the TV view in Chrome and cast that tab instead.')
   }
 }
-export function stopCast() {
-  if (connected) context?.endCurrentSession(true)
+function endSession() {
   update(false)
+  try {
+    context?.endCurrentSession(true)
+  } catch {
+    // Even a stale SDK session must not trap the user on Stop casting.
+  }
+}
+export function stopCast() {
+  if (connected) endSession()
+  else update(false)
 }

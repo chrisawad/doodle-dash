@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from 'react'
-import { castActive, onCast, sendDisplay, stopCast } from './cast.ts'
+import { castActive, castSessionId, customReceiver, onCast, resumeCast, sendDisplay, stopCast } from './cast.ts'
+import { routeGameAudio } from './sound.ts'
 import { addInk } from './Board.tsx'
 import {
   createGame,
@@ -10,7 +11,7 @@ import {
   type Game,
 } from './game.ts'
 import type { Ink, Join, Request, Response, Role, Stroke } from './protocol.ts'
-import { checkpoint, forget, read, recover, refreshBackup, remember } from './recovery.ts'
+import { checkpoint, forget, read, recover, refreshBackup, remember, rememberCast } from './recovery.ts'
 
 type Status = 'idle' | 'connecting' | 'connected' | 'reconnecting'
 type Session = {
@@ -139,12 +140,15 @@ class Connection {
           if (data.role !== 'tv') remember(this.key, this.handshake)
           if (this.shared) {
             set({ tvStatus: 'connected', tvCode: data.code, error: '' })
+            if (tvAudio) this.send({ type: 'castAudio', active: true })
             publish()
           } else {
             if (this.handshake.type === 'resume' && !data.token.startsWith('host-')) {
               checkpoint({ seat: this.handshake })
             }
             set({ seat: data.role, code: data.code, isPublic: !!data.public, status: 'connected', error: '' })
+            if (typeof data.role === 'number' && !data.public && customReceiver && castActive())
+              this.send({ type: 'castAudio', active: true })
             if (typeof data.role === 'number' && location.search)
               history.replaceState({}, '', location.pathname)
             if (data.role === 'tv') history.replaceState({}, '', location.pathname + '?tv=' + data.code)
@@ -153,6 +157,8 @@ class Connection {
         }
         case 'state':
           if (!this.shared) {
+            // Apply the route before React plays the phase cue on join or resume.
+            updateAudio(data.castAudio)
             const game = data.game
             if (game?.deadline) game.deadline += Date.now() - data.now
             const seat = typeof current.seat === 'number' ? (data.seat ?? current.seat) : current.seat
@@ -170,7 +176,10 @@ class Connection {
           break
         case 'presence':
           if (this.shared) set({ viewers: data.viewers })
-          else set({ players: data.players })
+          else {
+            updateAudio(data.castAudio)
+            set({ players: data.players })
+          }
           break
         case 'ink':
           set({ strokes: addInk(current.strokes, data.ink) })
@@ -243,6 +252,7 @@ class Connection {
     this.close()
     if (this.shared) set({ tvStatus: 'idle', tvCode: '', viewers: 0 })
     else {
+      updateAudio(false)
       set({
         status: 'idle',
         seat: null,
@@ -260,7 +270,21 @@ class Connection {
 }
 const room = new Connection()
 const mirror = new Connection(true)
+let roomCasting = false
+let tvAudio = false
+function updateAudio(active: boolean | undefined) {
+  roomCasting = !current.isPublic && active === true
+  const next = (customReceiver && castActive()) || roomCasting
+  if (next === tvAudio) return
+  tvAudio = next
+  routeGameAudio(next)
+  if (current.tvStatus === 'connected') mirror.send({ type: 'castAudio', active: next })
+}
 onCast(() => {
+  rememberCast(castSessionId())
+  if (customReceiver && typeof current.seat === 'number' && !current.isPublic && current.status === 'connected')
+    room.send({ type: 'castAudio', active: castActive() })
+  updateAudio(roomCasting)
   if (castActive()) publish()
 })
 
@@ -346,6 +370,7 @@ export function restore(query: URLSearchParams) {
   }
   function wake() {
     if (document.hidden) return
+    void resumeCast()
     if (current.game?.phase === 'drawing' && current.seat === null) act({ type: 'timeout' })
     // A sleeping phone may still report an open data channel after the
     // network has dropped it. Rejoin with the original seat for a full sync.
@@ -372,7 +397,8 @@ export function restore(query: URLSearchParams) {
   }
   const invite = query.get('join')?.toUpperCase() ?? null
   const screen = read<Join>('dd-screen')
-  const restoring = recover(invite, ({ seat, local }) => {
+  const restoring = recover(invite, ({ seat, local, castId }) => {
+    if (castId) void resumeCast(castId)
     if (seat) {
       remember('dd-seat', seat)
       room.open(seat, true)

@@ -14,6 +14,7 @@ type Receiver = Window & {
   touchOptimized: boolean
   deliver(namespace: string, data: object, senderId?: string): void
   disconnect(senderId: string): void
+  stopped: boolean
   replies: object[]
 }
 
@@ -66,7 +67,7 @@ test('registered Cast receiver works from static files without a room or video s
         sendCustomMessage(ns, senderId, data) { window.replies.push({ ns, senderId, data }) },
         addEventListener(_, listener) { window.disconnect = senderId => listener({ senderId }) },
         getSenders() { return [] },
-        stop() {},
+        stop() { window.stopped = true },
         start(options) { window.touchOptimized = options.uiConfig?.touchScreenOptimizedApp },
       }
       window.cast = { framework: {
@@ -76,6 +77,7 @@ test('registered Cast receiver works from static files without a room or video s
     `,
       }),
   )
+  await tv.clock.install()
   await tv.goto(origin + 'receiver.html')
   expect(await tv.evaluate(() => (window as unknown as Receiver).touchOptimized)).toBe(true)
   const ns = 'urn:x-cast:com.doodledash.display'
@@ -100,7 +102,12 @@ test('registered Cast receiver works from static files without a room or video s
       skipNextInk = false
       return
     }
-    await tv.evaluate(({ ns, data }) => (window as unknown as Receiver).deliver(ns, data), { ns, data })
+    return tv.evaluate(({ ns, data }) => {
+      const receiver = window as unknown as Receiver
+      const before = receiver.replies.length
+      receiver.deliver(ns, data)
+      return receiver.replies.slice(before)
+    }, { ns, data })
   })
   await page.route(origin, (route) => route.fulfill({ contentType: 'text/html', body: '<!doctype html>' }))
   await page.route('https://www.gstatic.com/cv/js/sender/v1/cast_sender.js?loadCastFramework=1', (route) =>
@@ -114,7 +121,14 @@ test('registered Cast receiver works from static files without a room or video s
           if (this.options.receiverApplicationId !== 'ABCD1234' ||
               this.options.autoJoinPolicy !== 'tab_and_origin_scoped') throw Error()
         },
-        getCurrentSession() { return { sendMessage: bridge } },
+        getCurrentSession() { return {
+          getSessionId() { return 'test-session' },
+          addMessageListener(ns, listener) { this.reply = listener },
+          removeMessageListener() { this.reply = undefined },
+          async sendMessage(ns, data) {
+            for (const reply of await bridge(ns, data) || []) this.reply?.(ns, reply.data)
+          }
+        } },
         endCurrentSession() {}
       }
       window.cast = { framework: {
@@ -458,5 +472,14 @@ test('registered Cast receiver works from static files without a room or video s
   await expect(tv.locator('#code')).toBeEmpty()
   await expect(tv.locator('dl')).toBeEmpty()
   expect(await status(6)).toEqual([])
+  const stopped = () => tv.evaluate(() => Boolean((window as unknown as Receiver).stopped))
+  await tv.clock.fastForward(30_000)
+  expect(await stopped()).toBe(false)
+  await deliver({ type: 'hello' })
+  await tv.clock.fastForward(40_000)
+  expect(await stopped()).toBe(false)
+  await disconnect()
+  await tv.clock.fastForward(61_000)
+  expect(await stopped()).toBe(true)
   await tv.close()
 })
