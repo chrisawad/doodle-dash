@@ -534,6 +534,10 @@
     font-size: 1.08rem;
     border-width: 2px;
   }
+  .modes {
+    padding-block-end: 14px;
+    border-block-end: 2px dashed #a6a1b8;
+  }
   .modes label {
     min-height: 56px;
     font-size: 1.135rem;
@@ -1563,6 +1567,7 @@
     }
     .two-phones:has(.public-action) {
       gap: 10px;
+      padding-block-start: 12px;
     }
     .app:not(.playing) main:has(.public-action) {
       gap: 10px;
