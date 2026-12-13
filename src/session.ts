@@ -91,7 +91,7 @@ class Connection {
     set(this.shared ? { tvStatus: value } : { status: value })
   }
   send(message: Request) {
-    if (this.shared && message.type === 'ink') sendDisplay(message)
+    if (this.shared && message.type === 'ink') sendDisplay(message, current.strokes)
     if (this.shared && message.type === 'publish') {
       const qr = castInvite && castInvite.code === message.invite ? castInvite.png : undefined
       sendDisplay({ ...message, qr })

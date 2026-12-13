@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 440 284">
+  <defs>
+    <linearGradient id="gold" x2="0.95" y2="0.25">
+      <stop stop-color="#ff9e22"/><stop offset=".25" stop-color="#ffdf46"/>
+      <stop offset=".6" stop-color="#fff285"/><stop offset="1" stop-color="#ffb127"/>
+    </linearGradient>
+    <path id="star" d="m0-19 5.9 12.5L20-5 9.5 4.5 12 19 0 12-12 19l2.5-14.5L-20-5l14.1-1.5Z"/>
+    <path id="spark" d="M0-14Q1-1 12 0 1 1 0 14-1 1-12 0-1-1 0-14Z"/>
+  </defs>
+  <ellipse cx="220" cy="265" rx="103" ry="10" fill="#40284f" opacity=".12"/>
+  <g stroke="#232039" stroke-linecap="round" stroke-linejoin="round">
+    <g stroke-width="4">
+      <use href="#star" transform="translate(57 94) rotate(-18)" fill="#ff8eac"/>
+      <use href="#star" transform="translate(366 183) rotate(16) scale(.92)" fill="#b797ff"/>
+      <use href="#star" transform="translate(383 52) rotate(16) scale(.7)" fill="#ffda48"/>
+      <use href="#spark" transform="translate(91 179) scale(1.4)" fill="#ffda48"/>
+      <use href="#spark" transform="translate(332 36)" fill="#7de5c1"/>
+      <use href="#spark" transform="translate(126 26) scale(.86)" fill="#ff8eac"/>
+      <g fill="none" stroke-width="7">
+        <path stroke="#9d78fe" d="M77 22l10 16M396 114l18-5M36 177l-9 9"/>
+        <path stroke="#ff6789" d="M408 150l7 10M123 207l-12 15M318 221l15 11"/>
+        <path stroke="#39caaa" d="M32 138q31-9 30 6t-16 1q-4-14 22-13M367 94q-23 12-13 21t10-7q-1-11-19-6"/>
+      </g>
+    </g>
+    <g stroke-width="7">
+      <path fill="#ffbd28" d="M155 54H97q-8 99 83 100l-8-23q-50-6-53-55h36Zm130 0h58q8 99-83 100l8-23q50-6 53-55h-36Z" fill-rule="evenodd"/>
+      <path fill="url(#gold)" d="M202 160h36q-7 36 17 50h-70q24-14 17-50Z"/>
+      <path fill="url(#gold)" d="M135 42q1 136 85 136t85-136Z"/>
+      <path fill="#ffaf29" stroke="none" d="M153 124q46 36 90 12t52-86h6q-2 128-81 124-46-2-67-50Z"/>
+      <path fill="none" stroke="white" d="M158 66q1 19 7 31m6 13 2 3"/>
+      <rect x="123" y="24" width="194" height="30" rx="14" fill="url(#gold)"/>
+      <path stroke="#fff7b2" d="M145 36h46"/>
+      <use href="#star" transform="translate(220 105) scale(1.72)" fill="#ff809b" stroke-width="3.4"/>
+      <path fill="#ffc238" d="M173 202h94q11 0 11 16H162q0-16 11-16Z"/>
+      <rect x="153" y="217" width="134" height="41" rx="8" fill="#ad8bff"/>
+      <path d="M144 259h152" stroke-width="10"/>
+      <rect x="188" y="226" width="64" height="22" rx="5" fill="#ffdf46" stroke-width="4"/>
+    </g>
+  </g>
+</svg>

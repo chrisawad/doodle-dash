@@ -916,6 +916,20 @@
   .finished .text-action {
     margin-bottom: -15px;
   }
+  .tv-trophy {
+    height: min(25vh, 215px);
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .tv-trophy {
+      animation: trophy-lift 0.8s ease-out;
+    }
+  }
+  @keyframes trophy-lift {
+    0% { transform: translateY(25%) rotate(-18deg) scale(0.18); opacity: 0 }
+    48% { transform: translateY(-4%) rotate(6deg) scale(1.12); opacity: 1 }
+    75% { transform: translateY(1%) rotate(-3deg) scale(0.96) }
+    100% { transform: none }
+  }
   .drawing {
     padding-block: 24px;
   }

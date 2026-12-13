@@ -40,8 +40,65 @@
         box-shadow: .35vmin .72vmin var(--ink);
         background: white;
       }
-      section { display: grid; place-items: center; aspect-ratio: 4 / 3; overflow: hidden }
-      canvas { width: 100%; height: auto }
+      section { display: grid; place-items: center; position: relative; aspect-ratio: 4 / 3; overflow: hidden }
+      #celebration:not([hidden]) {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        position: absolute;
+        inset: 0;
+        padding: 3%;
+        background-color: #fff5c2;
+        background-image: radial-gradient(ellipse, #fffdf6 12%, transparent 78%),
+          repeating-conic-gradient(from 3deg at 50% 40%, #ffffff80 0deg 9deg, transparent 9deg 18deg);
+      }
+      #prize { width: 90%; height: 55%; min-height: 0; object-fit: contain }
+      #winner {
+        position: relative;
+        font-size: 6.8vmin;
+        font-weight: 1000;
+        line-height: 1.12;
+        letter-spacing: -.035em;
+        text-wrap: balance;
+        margin: 1.5vmin 0 2.8vmin;
+      }
+      #winner.medium { font-size: 4.6vmin }
+      #winner.long { font-size: 3.5vmin }
+      #winning-score {
+        position: relative;
+        border: .45vmin solid var(--ink);
+        border-radius: 6vmin;
+        background: #91e5ca;
+        padding: .5vmin 3vmin .85vmin;
+        box-shadow: 0 .55vmin var(--ink);
+        transform: rotate(-2deg);
+      }
+      #confetti { position: absolute; inset: 0; overflow: hidden; pointer-events: none }
+      #confetti i { position: absolute; top: -5%; width: 1.1vmin; height: 2.5vmin; border-radius: .3vmin }
+      @media (prefers-reduced-motion: no-preference) {
+        #prize { animation: lift .8s ease-out }
+        #winner { animation: cheer .62s .25s both }
+        #winning-score { transition: transform .55s .4s cubic-bezier(.22,1.6,.4,1) }
+        @starting-style { #winning-score { transform: translateY(2vmin) scale(.7) rotate(5deg) } }
+        #confetti i { animation: flutter 2.25s ease-in both }
+      }
+      @keyframes lift {
+        0% { transform: translateY(25%) rotate(-18deg) scale(.18); opacity: 0 }
+        48% { transform: translateY(-4%) rotate(6deg) scale(1.12); opacity: 1 }
+        75% { transform: translateY(1%) rotate(-3deg) scale(.96) }
+        100% { transform: none }
+      }
+      @keyframes cheer {
+        0% { transform: translateY(2vmin) scale(.85); opacity: 0 }
+        65% { transform: scale(1.06); opacity: 1 }
+        100% { transform: none; opacity: 1 }
+      }
+      @keyframes flutter {
+        0% { transform: translateY(-3vmin) rotate(0) }
+        38% { transform: translate(var(--wind), 21vmin) rotate(210deg) }
+        100% { transform: translate(0, 108vmin) rotate(720deg) }
+      }
       #prompt { padding: 1em; font-size: 1.6rem; text-wrap: balance }
       h1, p, dl, dd, figure { margin: 0 }
       aside { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1.35vmin }
@@ -55,6 +112,8 @@
       dl:not([hidden]) { display: grid; gap: 1.3vmin }
       dl .card { background: #91e5ca; min-width: 0; padding: 1vmin 1.4vmin }
       dl .artist { background: #c5adff }
+      dl .champion { background: #ffda48 }
+      .champion dt::before { content: '★ '; color: #543370 }
       dt { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
       dd { font-size: .9em; white-space: nowrap; font-variant-numeric: tabular-nums }
       dl.compact { gap: .65vmin; font-size: 2.4vmin }
@@ -106,13 +165,18 @@
       #invite[aria-pressed="true"] #zoom-hint { display: block }
     </style>
     <script defer src="https://www.gstatic.com/cast/sdk/libs/caf_receiver/v3/cast_receiver_framework.js"></script>
-    <script defer src="./receiver.js"></script>
+    <script defer src="./receiver.js?v=2"></script>
   </head>
   <body>
     <main>
       <section aria-label="Drawing">
-        <canvas hidden width="1000" height="750" role="img" aria-label="Live drawing"></canvas>
         <p id="prompt" role="status">Waiting for the players…</p>
+        <div id="celebration" hidden role="status">
+          <div id="confetti" aria-hidden="true"></div>
+          <img src="./trophy.svg" id="prize" alt="Trophy">
+          <h2 id="winner"></h2>
+          <p id="winning-score"></p>
+        </div>
       </section>
       <aside>
         <h1><img src="./wordmark.svg" width="624" height="140" alt="Doodle Dash"></h1>

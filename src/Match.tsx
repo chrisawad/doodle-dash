@@ -298,7 +298,11 @@ export function Match({ game, exit }: { game: Game; exit: () => void }) {
         </>
       ) : phase === 'finished' ? (
         <>
-          <Trophy className="trophy" size={76} fill="#ffda48" strokeWidth="1.8" />
+          {seat === 'tv' || seat === 'mirror' ? (
+            <img className="tv-trophy" src={import.meta.env.BASE_URL + 'trophy.svg'} alt="Trophy" />
+          ) : (
+            <Trophy className="trophy" size={76} fill="#ffda48" strokeWidth="1.8" />
+          )}
           <p className="big">Final scores</p>
           <h2>{finalResult(game)}</h2>
           <Scores game={game} />

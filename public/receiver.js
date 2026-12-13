@@ -3,60 +3,102 @@
 (() => {
   const namespace = 'urn:x-cast:com.doodledash.display'
   const byId = (id) => document.getElementById(id)
-  const canvas = document.querySelector('canvas')
-  const board = canvas.getContext('2d')
   const prompt = byId('prompt')
+  const celebration = byId('celebration')
+  const svg = (tag) => document.createElementNS('http://www.w3.org/2000/svg', tag)
+  const board = svg('svg')
+  board.id = 'board'
+  board.setAttribute('viewBox', '0 0 1000 750')
+  board.setAttribute('role', 'img')
+  board.setAttribute('aria-label', 'Live drawing')
+  board.style.cssText = 'display:none;width:100%;height:auto;background:white'
+  prompt.parentNode.insertBefore(board, prompt)
   const score = document.querySelector('dl')
   const invitation = byId('invite')
   const image = byId('qr')
   let drawing = false
   let deadline = 0
   let strokes = []
-  let scheduled = false
 
-  // Use the same midpoint curves and coordinates as the phone. Cache completed
-  // strokes so a long drawing only needs to repaint the active stroke.
-  const background = document.createElement('canvas')
-  background.width = canvas.width
-  background.height = canvas.height
-  const ink = background.getContext('2d')
-  let painted = 0
-  function stroke(ctx, { points, color, width }) {
-    ctx.beginPath()
-    if (points.length === 2) {
-      ctx.arc(points[0], points[1], width / 2, 0, 2 * Math.PI)
-      ctx.fillStyle = color
-      ctx.fill()
-      return
+  // The winner remains visible even if animations are disabled on the TV.
+  if (celebration) {
+    const colors = ['#ff739a', '#9369f5', '#27b999', '#ffab21', '#389fea']
+    for (let i = 0; i < 30; i++) {
+      const piece = document.createElement('i')
+      piece.style.left = (i * 37 % 100) + '%'
+      piece.style.background = colors[i % colors.length]
+      piece.style.animationDelay = (i * 89 % 680) + 'ms'
+      piece.style.setProperty('--wind', (i % 2 ? 1 : -1) * (2 + i % 8) + 'vmin')
+      byId('confetti').appendChild(piece)
     }
-    ctx.strokeStyle = color
-    ctx.lineCap = ctx.lineJoin = 'round'
-    ctx.lineWidth = width
-    ctx.moveTo(points[0], points[1])
+  }
+
+  // Retain completed strokes. TV browsers can suspend animation callbacks or
+  // lose canvas surfaces while still delivering Cast messages and timers.
+  function shape({ points, color, width }) {
+    if (points.length === 2) {
+      const dot = svg('circle')
+      dot.setAttribute('cx', points[0])
+      dot.setAttribute('cy', points[1])
+      dot.setAttribute('r', width / 2)
+      dot.setAttribute('fill', color)
+      return dot
+    }
+    const line = svg('path')
+    line.setAttribute('stroke', color)
+    line.setAttribute('fill', 'none')
+    line.setAttribute('stroke-linecap', 'round')
+    line.setAttribute('stroke-linejoin', 'round')
+    line.setAttribute('stroke-width', width)
+    trace(line, points)
+    return line
+  }
+
+  // Match the phone's midpoint curves, including the final straight segment.
+  function trace(line, points) {
+    let d = 'M' + points[0] + ' ' + points[1]
     for (let i = 2; i < points.length - 2; i += 2) {
       const x = points[i], y = points[i + 1]
-      ctx.quadraticCurveTo(x, y, (x + points[i + 2]) / 2, (y + points[i + 3]) / 2)
+      d += 'Q' + x + ' ' + y + ' ' + (x + points[i + 2]) / 2 + ' ' + (y + points[i + 3]) / 2
     }
-    ctx.lineTo(points[points.length - 2], points[points.length - 1])
-    ctx.stroke()
+    line.setAttribute('d', d + 'L' + points[points.length - 2] + ' ' + points[points.length - 1])
   }
 
-  function repaint(reset) {
-    if (reset) {
-      painted = 0
-      ink.fillStyle = 'white'
-      ink.fillRect(0, 0, background.width, background.height)
-    }
-    if (scheduled) return
-    scheduled = true
-    requestAnimationFrame(() => {
-      scheduled = false
-      while (painted < strokes.length - 1) stroke(ink, strokes[painted++])
-      board.drawImage(background, 0, 0)
-      if (strokes.length) stroke(board, strokes[strokes.length - 1])
-    })
+  function replaceBoard(snapshot) {
+    strokes = snapshot
+    const lines = document.createDocumentFragment()
+    for (const item of strokes) lines.appendChild(shape(item))
+    board.textContent = ''
+    board.appendChild(lines)
   }
 
+  // Probe visible geometry only on request. A nonempty array alone cannot
+  // establish that anything reached the screen. Return no points or colors.
+  function hasVisibleInk() {
+    if (!prompt.hidden || !board.childElementCount) return false
+    const matrix = board.getScreenCTM()
+    if (!matrix) return false
+    for (let i = strokes.length - 1; i >= 0; i--) {
+      if (strokes[i].color.toLowerCase() === '#ffffff') continue
+      const line = board.children[i]
+      const point = board.createSVGPoint()
+      if (line.localName === 'circle') {
+        point.x = strokes[i].points[0]
+        point.y = strokes[i].points[1]
+      } else {
+        const center = line.getPointAtLength(line.getTotalLength() / 2)
+        point.x = center.x
+        point.y = center.y
+      }
+      const screen = point.matrixTransform(matrix)
+      if (document.elementFromPoint(screen.x, screen.y) === line) return true
+    }
+    return false
+  }
+
+  function validBoard(snapshot) {
+    return Array.isArray(snapshot) && snapshot.length <= 3000 && snapshot.every(validStroke)
+  }
   function points(values) {
     return Array.isArray(values) && values.length > 0 && values.length <= 120000 &&
       values.length % 2 === 0 && values.every((n, i) => Number.isFinite(n) && n >= 0 && n <= (i % 2 ? 750 : 1000))
@@ -70,13 +112,18 @@
     const last = strokes[strokes.length - 1]
     if (change.type === 'stroke' && validStroke(change.stroke) && strokes.length < 3000) {
       strokes.push(change.stroke)
+      board.appendChild(shape(change.stroke))
     } else if (change.type === 'extend' && last && points(change.points)) {
       if (last.points.length + change.points.length > 120000) return
       for (const value of change.points) last.points.push(value)
-    } else if (change.type === 'clear') strokes = []
-    else if (change.type === 'undo') strokes.pop()
-    else return
-    repaint(change.type === 'clear' || change.type === 'undo')
+      const line = board.lastElementChild
+      if (line.localName === 'circle') board.replaceChild(shape(last), line)
+      else trace(line, last.points)
+    } else if (change.type === 'clear') replaceBoard([])
+    else if (change.type === 'undo' && last) {
+      strokes.pop()
+      board.removeChild(board.lastElementChild)
+    }
   }
 
   function tick() {
@@ -127,7 +174,7 @@
   image.onerror = () => showInvite()
 
   function publish({ game, strokes: snapshot, now, invite, qr }) {
-    if (!Array.isArray(snapshot) || snapshot.length > 3000 || !snapshot.every(validStroke)) return
+    if (!validBoard(snapshot)) return
     if (game && (!Array.isArray(game.names) || game.names.length < 2 || game.names.length > 8 ||
       !game.names.every((name) => typeof name === 'string') ||
       ![game.scores, game.earned].every((values) => Array.isArray(values) &&
@@ -137,11 +184,14 @@
     const result = phase === 'result'
     const finished = phase === 'finished'
     drawing = phase === 'drawing'
-    canvas.hidden = !(result || drawing)
-    prompt.hidden = !canvas.hidden
+    board.style.display = result || drawing ? 'block' : 'none'
+    prompt.hidden = result || drawing || (finished && !!celebration)
+    if (celebration) {
+      celebration.hidden = !finished
+      if (!finished) byId('winner').textContent = byId('winning-score').textContent = ''
+    }
     score.hidden = byId('turn').hidden = !game
-    strokes = canvas.hidden ? [] : snapshot
-    repaint(true)
+    replaceBoard(result || drawing ? snapshot : [])
 
     // Translate the sender's deadline onto the receiver's monotonic clock.
     deadline = performance.now() + (drawing ? Math.min(60000, game.deadline - (now || Date.now())) : 0)
@@ -158,8 +208,19 @@
     const artist = game.turn % names.length
     byId('round').textContent = 'Round ' + (Math.floor(game.turn / names.length) + 1) + ' of ' + game.rounds
     const order = names.map((_, i) => i).sort((a, b) => scores[b] - scores[a])
-    const winner = scores[order[0]] === scores[order[1]] ? 'It’s a tie!' : names[order[0]] + ' wins!'
-    prompt.textContent = finished ? winner : names[artist] + ' is picking a word…'
+    const high = scores[order[0]]
+    if (finished) {
+      const leaders = names.filter((_, i) => scores[i] === high)
+      const winner = leaders.length === 1 ? leaders[0] + ' wins!'
+        : leaders.length === names.length ? 'It’s a tie!'
+        : (typeof Intl.ListFormat === 'function' ? new Intl.ListFormat('en').format(leaders) : leaders.join(', ')) + ' tie for first!'
+      if (celebration) {
+        byId('winner').textContent = winner
+        byId('winner').className = winner.length > 55 ? 'long' : winner.length > 19 ? 'medium' : ''
+        byId('winning-score').textContent = high + (leaders.length > 1 ? ' points each' : ' points')
+        zoomInvite(false)
+      } else prompt.textContent = winner
+    } else prompt.textContent = names[artist] + ' is picking a word…'
     byId('status').textContent = finished ? 'Final scores' : result ? (game.correct ? 'Guessed it!' : 'Time’s up!')
       : drawing ? 'Guess the word!' : 'Get ready!'
     score.classList.toggle('compact', names.length > 3)
@@ -167,7 +228,7 @@
       const role = i === artist ? 'Draw' : 'Guess'
       const prefix = finished ? '' : (result ? '+' + game.earned[i] : role) + ' · '
       const row = document.createElement('div')
-      row.className = !finished && i === artist ? 'card artist' : 'card'
+      row.className = finished && scores[i] === high ? 'card champion' : !finished && i === artist ? 'card artist' : 'card'
       const label = document.createElement('dt')
       const points = document.createElement('dd')
       label.textContent = names[i]
@@ -187,21 +248,19 @@
   let sender = null
   context.addCustomMessageListener(namespace, ({ data, senderId }) => {
     if (!data || (sender && senderId !== sender)) return
-    // A paired sender can verify the receiver after a paint without sending
-    // any names, prompts, scores or drawing data back over the connection.
+    // Report layout and visible geometry to the paired sender without
+    // returning names, prompts, scores or the drawing itself.
     if (data.type === 'getDisplayStatus') {
       const { requestId } = data
       if (!sender || !Number.isSafeInteger(requestId)) return
-      requestAnimationFrame(() => {
-        if (sender !== senderId) return
-        context.sendCustomMessage(namespace, senderId, {
-          type: 'displayStatus',
-          requestId,
-          boardVisible: !canvas.hidden,
-          strokeCount: strokes.length,
-          timerVisible: !byId('turn').hidden && !!byId('clock').textContent,
-          answerVisible: !byId('turn').hidden && !!byId('answer').textContent,
-        })
+      context.sendCustomMessage(namespace, senderId, {
+        type: 'displayStatus',
+        requestId,
+        boardVisible: board.style.display !== 'none',
+        inkVisible: hasVisibleInk(),
+        strokeCount: board.childElementCount,
+        timerVisible: !byId('turn').hidden && !!byId('clock').textContent,
+        answerVisible: !byId('turn').hidden && !!byId('answer').textContent,
       })
       return
     }
@@ -226,6 +285,7 @@
     if (data && (data.type === 'hello' || data.type === 'publish')) sender = senderId
     if (data && data.type === 'publish') publish(data)
     else if (data && data.type === 'ink') applyInk(data.ink)
+    else if (data && data.type === 'board' && drawing && validBoard(data.strokes)) replaceBoard(data.strokes)
   })
   context.addEventListener(framework.system.EventType.SENDER_DISCONNECTED, ({ senderId }) => {
     if (buffer && buffer.senderId === senderId) buffer = null

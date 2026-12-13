@@ -32,9 +32,14 @@ test('registered Cast receiver works from static files without a room or video s
   if (!('output' in output)) throw new Error('No Cast sender bundle.')
   const tv = await page.context().newPage()
   const origin = 'https://drawing.example/game/'
-  for (const file of ['receiver.html', 'receiver.js', 'wordmark.svg']) {
+  for (const file of ['receiver.html', 'wordmark.svg', 'trophy.svg']) {
     await tv.route(origin + file, (route) => route.fulfill({ path: 'public/' + file }))
   }
+  await tv.route('**/receiver.js*', (route) => route.fulfill({ path: 'public/receiver.js' }))
+  // The TV may keep receiving messages even when its animation frames stall.
+  await tv.addInitScript(() => {
+    window.requestAnimationFrame = () => 1
+  })
   await tv.route(
     'https://www.gstatic.com/cast/sdk/libs/caf_receiver/v3/cast_receiver_framework.js',
     (route) =>
@@ -66,21 +71,25 @@ test('registered Cast receiver works from static files without a room or video s
   const ns = 'urn:x-cast:com.doodledash.display'
   const status = (requestId: number) =>
     tv.evaluate(
-      async ({ ns, requestId }) => {
+      ({ ns, requestId }) => {
         const receiver = window as unknown as Receiver
         receiver.replies.length = 0
         receiver.deliver(ns, { type: 'getDisplayStatus', requestId }, 'another-phone')
         receiver.deliver(ns, { type: 'getDisplayStatus', requestId: 'bad' })
         receiver.deliver(ns, { type: 'getDisplayStatus', requestId })
-        await new Promise(requestAnimationFrame)
         return receiver.replies
       },
       { ns, requestId },
     )
   expect(await status(1)).toEqual([])
   const messages: string[] = []
+  let skipNextInk = false
   await page.exposeFunction('bridge', async (ns: string, data: object) => {
     messages.push(JSON.stringify(data))
+    if (skipNextInk && (data as Display).type === 'ink') {
+      skipNextInk = false
+      return
+    }
     await tv.evaluate(({ ns, data }) => (window as unknown as Receiver).deliver(ns, data), { ns, data })
   })
   await page.route(origin, (route) => route.fulfill({ contentType: 'text/html', body: '<!doctype html>' }))
@@ -130,15 +139,27 @@ test('registered Cast receiver works from static files without a room or video s
   const choices = [...game.choices]
   applyAction(game, { type: 'pick', index: 0 })
   const stroke = { color: '#ff0000', width: 15, points: [400, 400] }
+  const longStroke = { ...stroke, points: [...Array(18000).fill(400), 600, 400] }
+  const board = tv.locator('#board')
+  const red = [255, 0, 0]
+  const white = [255, 255, 255]
+  // Sample composited pixels, so invisible paths or an overlay fail the test.
+  const pixel = async (x: number, y: number) => {
+    const image = await loadImage(await board.screenshot())
+    const ctx = createCanvas(image.width, image.height).getContext('2d')
+    ctx.drawImage(image, 0, 0)
+    const rgba = ctx.getImageData(Math.floor((x * image.width) / 1000), Math.floor((y * image.height) / 750), 1, 1)
+    return Array.from(rgba.data.slice(0, 3))
+  }
   await send({ type: 'publish', game, now: Date.now(), strokes: [] })
   await expect(tv.getByRole('timer')).toBeVisible()
   await send({ type: 'ink', ink: { type: 'stroke', stroke } })
+  await expect(board.locator('circle')).toHaveCount(1)
+  expect(await pixel(400, 400)).toEqual(red)
   await send({ type: 'ink', ink: { type: 'extend', points: [600, 400] } })
-  const pixel = () =>
-    tv
-      .locator('canvas')
-      .evaluate((el) => (el as HTMLCanvasElement).getContext('2d')!.getImageData(500, 400, 1, 1).data[1])
-  await expect.poll(pixel).toBe(0)
+  await expect(board.locator('path')).toHaveCount(1)
+  await expect(board.locator('circle')).toHaveCount(0)
+  expect(await pixel(500, 400)).toEqual(red)
   expect(await status(2)).toEqual([
     {
       ns,
@@ -147,6 +168,7 @@ test('registered Cast receiver works from static files without a room or video s
         type: 'displayStatus',
         requestId: 2,
         boardVisible: true,
+        inkVisible: true,
         strokeCount: 1,
         timerVisible: true,
         answerVisible: false,
@@ -154,14 +176,38 @@ test('registered Cast receiver works from static files without a room or video s
     },
   ])
   await send({ type: 'ink', ink: { type: 'undo' } })
-  await expect.poll(pixel).toBe(255)
-  expect(await status(3)).toMatchObject([{ data: { strokeCount: 0, answerVisible: false } }])
+  await expect(board.locator('path')).toHaveCount(0)
+  expect(await pixel(500, 400)).toEqual(white)
+  expect(await status(3)).toMatchObject([{ data: { strokeCount: 0, inkVisible: false, answerVisible: false } }])
+  // Lose the start of a stroke. Even after a burst of moves, the final
+  // correction needs no prompt, score, clock or invitation information.
+  skipNextInk = true
+  const start = messages.length
+  await page.evaluate((stroke) => {
+    const { sendDisplay } = (window as unknown as Sender).DoodleCast
+    sendDisplay({ type: 'ink', ink: { type: 'stroke', stroke } }, [stroke])
+    let points = stroke.points
+    for (const x of [460, 540, 600]) {
+      const next = [x, 400]
+      points = points.concat(next)
+      sendDisplay({ type: 'ink', ink: { type: 'extend', points: next } }, [{ ...stroke, points }])
+      if (next.length !== 2) throw new Error('Cast altered a phone update')
+    }
+  }, stroke)
+  await expect(board.locator('path')).toHaveCount(1)
+  expect(await pixel(500, 400)).toEqual(red)
+  expect(messages.slice(start).map((message) => JSON.parse(message))).toEqual([
+    { type: 'ink', ink: { type: 'stroke', stroke } },
+    { type: 'ink', ink: { type: 'extend', points: [460, 400, 540, 400, 600, 400] } },
+    { type: 'board', strokes: [{ ...stroke, points: [400, 400, 460, 400, 540, 400, 600, 400] }] },
+  ])
   expect(messages.join('')).not.toContain('"deck"')
   for (const choice of choices) expect(messages.join('')).not.toContain('"' + choice + '"')
 
   applyAction(game, { type: 'solved' })
-  await send({ type: 'publish', game, strokes: [{ ...stroke, points: Array(18000).fill(400) }] })
+  await send({ type: 'publish', game, strokes: [longStroke] })
   await expect(tv.locator('#answer')).toHaveText(game.word)
+  expect(await pixel(500, 400)).toEqual(red)
   expect(await status(4)).toMatchObject([{ data: { timerVisible: false, answerVisible: true } }])
   expect(messages.filter((packet) => packet.includes('"type":"part"')).length).toBeGreaterThan(1)
   expect(messages.every((packet) => Buffer.byteLength(packet) < 65536)).toBe(true)
@@ -170,6 +216,8 @@ test('registered Cast receiver works from static files without a room or video s
   // The receiver must bind the reassembled message to the original sender.
   const disconnect = () => tv.evaluate(() => (window as unknown as Receiver).disconnect('phone'))
   await disconnect()
+  await expect(board).toBeHidden()
+  await expect(board.locator('path, circle')).toHaveCount(0)
   const qrCanvas = createCanvas(384, 384)
   const value = origin + '?join=ABCDE&invite=1'
   const svg = createElement(QRCodeSVG, { value, size: 384, marginSize: 4 })
@@ -220,18 +268,38 @@ test('registered Cast receiver works from static files without a room or video s
     game: group,
     invite: 'ABCDE',
     qr,
-    strokes: [{ ...stroke, points: Array(18000).fill(400) }],
+    strokes: [longStroke],
   })
   await expect(tv.getByRole('timer')).toBeVisible()
   await expect(image).toHaveAttribute('src', qr)
+  await expect(image).toBeVisible()
   await expect(tv.locator('#answer')).toBeEmpty()
   expect(messages.length).toBeGreaterThan(1)
   expect(messages.every((packet) => Buffer.byteLength(packet) < 65536)).toBe(true)
+  // A completed stroke survives the next live line. An eraser covers only its
+  // intersection, and a new snapshot replaces the entire drawing.
+  const blue = { ...stroke, color: '#0000ff', points: [200, 200] }
+  await deliver({ type: 'ink', ink: { type: 'stroke', stroke: blue } })
+  await deliver({ type: 'ink', ink: { type: 'extend', points: [500, 200, 800, 200] } })
+  await expect(board.locator('path')).toHaveCount(2)
+  expect(await pixel(500, 400)).toEqual(red)
+  expect(await pixel(600, 200)).toEqual([0, 0, 255])
+  const eraser = { color: '#ffffff', width: 40, points: [500, 100, 500, 300] }
+  await deliver({ type: 'ink', ink: { type: 'stroke', stroke: eraser } })
+  expect(await pixel(500, 200)).toEqual(white)
+  expect(await pixel(600, 200)).toEqual([0, 0, 255])
+  await deliver({ ...waiting, game: group, strokes: [stroke] })
+  expect(await pixel(400, 400)).toEqual(red)
+  expect(await pixel(600, 200)).toEqual(white)
+  await deliver({ type: 'ink', ink: { type: 'clear' } })
+  expect(await pixel(400, 400)).toEqual(white)
+  await expect(board.locator('path, circle')).toHaveCount(0)
+  await expect(image).toBeVisible()
   const invite = tv.getByRole('button', { name: /Scan to join/ })
   for (const [width, height] of [[1280, 720], [1280, 800], [1024, 768], [1024, 600]]) {
     await tv.setViewportSize({ width, height })
     await expect(image).toBeInViewport({ ratio: 1 })
-    await expect(tv.locator('canvas')).toBeInViewport({ ratio: 1 })
+    await expect(board).toBeInViewport({ ratio: 1 })
     await expect(tv.getByRole('timer')).toBeInViewport({ ratio: 1 })
     expect(await tv.evaluate(() => document.documentElement.scrollHeight)).toBe(height)
     await invite.tap()
@@ -250,7 +318,30 @@ test('registered Cast receiver works from static files without a room or video s
   group.phase = 'finished'
   await deliver({ ...waiting, game: group })
   await expect(tv.getByText('Hal wins!')).toBeVisible()
+  await expect(board).toBeHidden()
+  await expect(tv.locator('#prize')).toBeInViewport({ ratio: 1 })
+  await tv.locator('#prize').evaluate((img: HTMLImageElement) => img.decode())
+  await expect(tv.locator('#prize')).toHaveCSS('animation-name', 'lift')
+  await expect(tv.locator('#confetti i').first()).toHaveCSS('animation-name', 'flutter')
+  await expect(tv.locator('#winning-score')).toHaveText('450 points')
+  await expect(tv.locator('.champion dt')).toHaveText('Hal')
+  await expect(tv.locator('#qr')).toBeInViewport({ ratio: 1 })
+  await expect(tv.locator('#clock')).toBeEmpty()
+  await deliver({ type: 'board', strokes: [stroke] })
+  await expect(board.locator('circle')).toHaveCount(0)
+  await tv.emulateMedia({ reducedMotion: 'reduce' })
+  group.scores[1] = 450
+  await deliver({ ...waiting, game: group })
+  await expect(tv.getByText('Bea and Hal tie for first!')).toBeVisible()
+  await expect(tv.locator('.champion')).toHaveCount(2)
+  await expect(tv.locator('#prize')).toHaveCSS('animation-name', 'none')
+  group.scores.fill(100)
+  await deliver({ ...waiting, game: group })
+  await expect(tv.getByText('It’s a tie!')).toBeVisible()
+  await expect(tv.locator('#winning-score')).toHaveText('100 points each')
   await deliver({ type: 'publish', game: null, strokes: [] })
+  await expect(tv.locator('#celebration')).toBeHidden()
+  await expect(tv.locator('#winner')).toBeEmpty()
   await expect(image).toBeHidden()
   await deliver(waiting)
   await expect(image).toBeVisible()

@@ -1,5 +1,5 @@
 import { publicGame } from './game.ts'
-import type { Request } from './protocol.ts'
+import type { Request, Stroke } from './protocol.ts'
 
 // Static hosts can use a registered Web Receiver. Otherwise the Node server
 // supplies HLS to Google's built-in Default Media Receiver.
@@ -52,13 +52,18 @@ let context: CastContext | undefined
 let loading: Promise<boolean> | undefined
 let connected = false
 let display: CastSession | null = null
-let pending = Promise.resolve()
+class SendQueue {
+  pending = Promise.resolve()
+  extension?: number[]
+  correction?: number
+  revision = 0
+}
+let queue = new SendQueue()
 const changes = new Set<() => void>()
 function update(value: boolean) {
-  if (!value) {
-    display = null
-    pending = Promise.resolve()
-  }
+  clearTimeout(queue.correction)
+  queue = new SendQueue()
+  if (!value) display = null
   connected = value
   changes.forEach((cb) => cb())
 }
@@ -72,22 +77,57 @@ export function onCast(cb: () => void) {
   }
 }
 
-// Keep each Cast message below its 64 KiB limit, including the envelope and
-// JSON escaping. Send large snapshots in order before later incremental ink.
-export function sendDisplay(message: DisplayMessage): void {
+export function sendDisplay(message: DisplayMessage, strokes?: Stroke[]): void {
   const session = display
   if (!session) return
+  const stream = queue
+  clearTimeout(stream.correction)
+  stream.correction = undefined
+  const revision = ++stream.revision
+  if (message.type === 'ink' && strokes) {
+    // Board updates are immutable. Keep only the most recent snapshot, so
+    // a missed stroke start can recover without resending game or QR data.
+    stream.correction = window.setTimeout(() => {
+      if (stream !== queue || stream.revision !== revision) return
+      stream.correction = undefined
+      enqueue(session, { type: 'board', strokes }, revision)
+    }, 400)
+  }
   const safe =
     message.type === 'publish' && message.game
       ? { ...message, game: publicGame(message.game, 'tv') }
       : message
-  const json = JSON.stringify(safe)
+  enqueue(session, safe)
+}
+
+// Keep each Cast message below its 64 KiB limit, including the envelope and
+// JSON escaping. Send large snapshots in order before later incremental ink.
+function enqueue(
+  session: CastSession,
+  message: DisplayMessage | { type: 'board'; strokes: Stroke[] },
+  revision?: number,
+) {
+  const stream = queue
+  const current = () => stream === queue && (revision === undefined || stream.revision === revision)
+  // Only the unsent tail may be extended. Never mutate the phone's points.
+  let points: number[] | undefined
+  if (message.type === 'ink' && message.ink.type === 'extend') {
+    if (stream.extension) {
+      for (const value of message.ink.points) stream.extension.push(value)
+      return
+    }
+    points = message.ink.points.slice()
+    message = { type: 'ink', ink: { type: 'extend', points } }
+  }
+  stream.extension = points
   const size = 12_000
-  pending = pending
+  stream.pending = stream.pending
     .then(async () => {
-      if (display !== session) return
-      if (json.length <= size) return session.sendMessage(namespace, safe)
-      for (let i = 0; i < json.length && display === session; i += size) {
+      if (!current()) return
+      if (stream.extension === points) stream.extension = undefined
+      const json = JSON.stringify(message)
+      if (json.length <= size) return session.sendMessage(namespace, message)
+      for (let i = 0; i < json.length && current(); i += size) {
         await session.sendMessage(namespace, {
           type: 'part',
           start: i === 0,
@@ -97,7 +137,7 @@ export function sendDisplay(message: DisplayMessage): void {
       }
     })
     .catch(() => {
-      if (display === session) stopCast()
+      if (current()) stopCast()
     })
 }
 
