@@ -20,6 +20,7 @@ import {
   type Game,
 } from '../src/game.ts'
 import type { Ink, Request, Response, Role, Stroke } from '../src/protocol.ts'
+import { replaySpeed } from '../src/replay.ts'
 import { registerCast } from './cast.ts'
 
 const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
@@ -242,6 +243,7 @@ function publish(room: Room, data: Extract<Request, { type: 'publish' }>) {
         phase,
         deadline: phase === 'drawing' && seconds > 0 ? Date.now() + remaining : 0,
         drawingMs,
+        replaySpeed: replaySpeed(game.replaySpeed),
         correct,
         word,
         choices: [],

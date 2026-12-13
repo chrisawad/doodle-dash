@@ -1,4 +1,5 @@
 import { words } from './words.ts'
+import type { ReplaySpeed } from './replay.ts'
 
 export type Difficulty = keyof typeof words
 export const TURN_SECONDS = 60
@@ -21,6 +22,7 @@ export type Game = {
   deadline: number
   drawingStartedAt?: number
   drawingMs?: number
+  replaySpeed?: ReplaySpeed // Only included in the sharing device's TV snapshot.
   correct: boolean
   earned: number[]
   deck?: string[]

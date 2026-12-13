@@ -22,6 +22,7 @@
   let duration = 60
   let strokes = []
   let replayTurn = null
+  let replaySpeed = 8
   let replayTimer
 
   // The winner remains visible even if animations are disabled on the TV.
@@ -82,7 +83,7 @@
     const reduced = matchMedia('(prefers-reduced-motion: reduce)')
     if (reduced.matches) return
     // Earlier senders don't include a turn duration.
-    const playback = Number.isFinite(drawingMs) && drawingMs >= 0 ? Math.max(1, drawingMs / 4) : 3000
+    const playback = Number.isFinite(drawingMs) && drawingMs >= 0 ? Math.max(1, drawingMs / replaySpeed) : 3000
     let total = 0
     const ends = strokes.map(({ points }, i) => {
       board.children[i].style.visibility = 'hidden'
@@ -247,6 +248,7 @@
     const finished = phase === 'finished'
     const replay = (phase === 'handoff' || phase === 'choose') && game.turn > 0 &&
       snapshot.some(({ color }) => color.toLowerCase() !== '#ffffff')
+    const speed = replay && [1, 2, 4, 8, 16].includes(game.replaySpeed) ? game.replaySpeed : 8
     drawing = phase === 'drawing'
     board.style.display = result || drawing || replay ? 'block' : 'none'
     board.setAttribute('aria-label', replay ? 'Last drawing' : 'Live drawing')
@@ -259,12 +261,18 @@
     }
     score.hidden = !game || fun
     byId('turn').hidden = !game
-    // Handoff, word choice and repeated syncs share the same replay clock.
-    if (!replay || replayTurn !== game.turn) {
+    // Keep the clock across handoff, word choice and repeated syncs.
+    // A new speed applies immediately, even while the artist is choosing.
+    if (!replay || replayTurn !== game.turn || replaySpeed !== speed) {
       clearInterval(replayTimer)
       replayTurn = replay ? game.turn : null
       replaceBoard(result || drawing || replay ? snapshot : [])
-      if (replay) replayDrawing(game.drawingMs)
+      if (replay) {
+        replaySpeed = speed
+        const label = byId('replay-speed')
+        if (label) label.textContent = speed + '× replay'
+        replayDrawing(game.drawingMs)
+      }
     }
 
     // Translate the sender's deadline onto the receiver's monotonic clock.

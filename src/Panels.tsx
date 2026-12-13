@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { Cast, Check, Download, ExternalLink, PencilLine, RotateCcw, X, Tv, ArrowRight } from 'lucide-react'
 import { castActive, castScreen, customReceiver, loadCast, onCast, stopCast } from './cast.ts'
-import { castRestart, connect, stopMirror, useSession } from './session.ts'
+import { castRestart, changeReplaySpeed, connect, stopMirror, useSession } from './session.ts'
+import { REPLAY_SPEEDS } from './replay.ts'
 import { CopyLink } from './Setup.tsx'
 
 export function Modal({ title, close, children }: { title: string; close: () => void; children: ReactNode }) {
@@ -39,33 +40,61 @@ export function SettingsPanel({ side, change, close }: {
   change: (value: DrawingSide) => void
   close: () => void
 }) {
+  const { replaySpeed } = useSession()
   return (
     <Modal title="Settings" close={close}>
-      <fieldset className="side-choice">
-        <legend>Drawing pane in landscape</legend>
-        <div className="options">
-          {(['left', 'right'] as const).map((value) => (
-            <div key={value}>
-              <input
-                className="sr"
-                type="radio"
-                id={'side-' + value}
-                name="drawing-side"
-                value={value}
-                checked={side === value}
-                onChange={() => change(value)}
-              />
-              <label htmlFor={'side-' + value}>
-                <span className={'side-preview ' + value} aria-hidden="true">
-                  <PencilLine />
-                </span>
-                <span>{value === 'left' ? 'Left' : 'Right'}{side === value && <Check aria-hidden="true" />}</span>
-              </label>
-            </div>
-          ))}
-        </div>
-      </fieldset>
-      <p className="side-hint">Applies to every game on this device. Portrait and TV views stay the same.</p>
+      <div className="settings-grid">
+        <fieldset className="side-choice">
+          <legend>Drawing pane in landscape</legend>
+          <div className="options">
+            {(['left', 'right'] as const).map((value) => (
+              <div key={value}>
+                <input
+                  className="sr"
+                  type="radio"
+                  id={'side-' + value}
+                  name="drawing-side"
+                  value={value}
+                  checked={side === value}
+                  onChange={() => change(value)}
+                />
+                <label htmlFor={'side-' + value}>
+                  <span className={'side-preview ' + value} aria-hidden="true">
+                    <PencilLine />
+                  </span>
+                  <span>{value === 'left' ? 'Left' : 'Right'}{side === value && <Check aria-hidden="true" />}</span>
+                </label>
+              </div>
+            ))}
+          </div>
+        </fieldset>
+        <fieldset className="replay-choice">
+          <legend>Replay speed</legend>
+          <div className="options">
+            {REPLAY_SPEEDS.map((speed) => (
+              <div key={speed}>
+                <input
+                  className="sr"
+                  type="radio"
+                  id={'replay-' + speed}
+                  name="replay-speed"
+                  value={speed}
+                  checked={speed === replaySpeed}
+                  onChange={() => changeReplaySpeed(speed)}
+                />
+                <label htmlFor={'replay-' + speed}>
+                  {speed}×
+                  {speed === replaySpeed && <Check aria-hidden="true" />}
+                </label>
+              </div>
+            ))}
+          </div>
+          <p className="replay-example" role="status">
+            60s drawing <ArrowRight aria-hidden="true" /> <strong>{60 / replaySpeed}s replay</strong>
+          </p>
+          <p className="replay-scope">Applies to this device and its TV.</p>
+        </fieldset>
+      </div>
     </Modal>
   )
 }

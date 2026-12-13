@@ -12,7 +12,7 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { publicGame, turnDuration, type Game } from '../src/game.ts'
 import { paintStroke } from '../src/paint.ts'
-import { createReplay, hasReplay } from '../src/replay.ts'
+import { createReplay, hasReplay, replaySpeed } from '../src/replay.ts'
 import type { Stroke } from '../src/protocol.ts'
 
 type Room = { game: Game | null; strokes: Stroke[]; invite?: string }
@@ -77,7 +77,7 @@ function tvRenderer(origin: string) {
     }
   }
 
-  function draw(game: Game | null, strokes: Stroke[], seconds: number, replaying: boolean) {
+  function draw(game: Game | null, strokes: Stroke[], seconds: number, speed?: Game['replaySpeed']) {
     ctx.fillStyle = '#fff9eb'
     ctx.fillRect(0, 0, 1280, 720)
     ctx.fillStyle = '#e7decc'
@@ -106,7 +106,7 @@ function tvRenderer(origin: string) {
     const result = phase === 'result'
 
     panel(52, 48, 832, 624, white)
-    if (active || result || replaying) {
+    if (active || result || speed) {
       ctx.save()
       ctx.clip()
       ctx.translate(52, 48)
@@ -134,8 +134,8 @@ function tvRenderer(origin: string) {
     if (result) {
       text(correct ? 'Guessed it!' : fun && game.revealed ? 'The word was' : 'Time’s up!', 1070, 175, 30, 266)
       text(game.word, 1070, 216, 37, 274)
-    } else if (replaying) {
-      text('4× replay', 1070, 175, 32, 266)
+    } else if (speed) {
+      text(`${speed}× replay`, 1070, 175, 32, 266)
       text(fun ? 'Choosing a word…' : names[artist] + ' is choosing…', 1070, 216, 26, 274)
     } else if (timed) {
       text('Guess the word!', 1070, 170, 26, 272)
@@ -184,7 +184,12 @@ function tvRenderer(origin: string) {
   let previous = ''
   let lastStroke: Stroke | undefined
   let frame: Buffer | undefined
-  let replay: { turn: number; start: number; timeline: ReturnType<typeof createReplay> } | undefined
+  let replay: {
+    turn: number
+    speed: ReturnType<typeof replaySpeed>
+    start: number
+    timeline: ReturnType<typeof createReplay>
+  } | undefined
   return async ({ game, strokes, invite }: Room) => {
     const next = !game?.fun && invite && /^[A-Z2-9]{5}$/.test(invite) ? invite : undefined
     if (code !== next) {
@@ -199,8 +204,14 @@ function tvRenderer(origin: string) {
     }
     const state = game && publicGame(game, 'tv')
     if (state && hasReplay(state, strokes)) {
-      if (replay?.turn !== state.turn) {
-        replay = { turn: state.turn, start: performance.now(), timeline: createReplay(strokes, state.drawingMs) }
+      const speed = replaySpeed(state.replaySpeed)
+      if (replay?.turn !== state.turn || replay.speed !== speed) {
+        replay = {
+          turn: state.turn,
+          speed,
+          start: performance.now(),
+          timeline: createReplay(strokes, state.drawingMs, speed),
+        }
       }
       strokes = replay.timeline.frame(performance.now() - replay.start)
     } else {
@@ -213,7 +224,7 @@ function tvRenderer(origin: string) {
     const last = strokes.at(-1)
     const key = JSON.stringify([state, code, seconds, strokes.length, last?.points.length])
     if (frame && key === previous && last === lastStroke) return frame
-    draw(state, strokes, seconds, !!replay)
+    draw(state, strokes, seconds, replay?.speed)
     previous = key
     lastStroke = last
     frame = await canvas.encode('png')

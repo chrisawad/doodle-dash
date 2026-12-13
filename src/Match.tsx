@@ -3,7 +3,7 @@ import { ArrowRight, Check, Eye, EyeOff, LockKeyhole, RotateCcw, Send, Timer, Tr
 import { act, draw, replay, useSession } from './session.ts'
 import Board from './Board.tsx'
 import { ArtReplay, ReplayBadge } from './ArtReplay.tsx'
-import { hasReplay } from './replay.ts'
+import { hasReplay, replaySpeed } from './replay.ts'
 import { Face } from './Art.tsx'
 import { Modal } from './Panels.tsx'
 import { turnDuration, type Game } from './game.ts'
@@ -246,7 +246,7 @@ function Drawing({ game }: { game: Game }) {
 }
 
 export function Match({ game, exit }: { game: Game; exit: () => void }) {
-  const { seat, strokes } = useSession()
+  const { seat, strokes, replaySpeed: localSpeed } = useSession()
   const kids = useKids()
   const { phase, names, turn, rounds } = game
   const drawerIndex = game.fun ? -1 : turn % names.length
@@ -269,10 +269,11 @@ export function Match({ game, exit }: { game: Game; exit: () => void }) {
     ? phase === 'handoff' ? 'Who’s drawing next?' : 'Choosing a secret word…'
     : drawer + ' is picking a word…'
   if (replaying && (seat === 'tv' || seat === 'mirror')) {
+    const speed = replaySpeed(game.replaySpeed)
     return (
       <section className="play-area tv-board replay-board">
-        <div className="game-row"><ReplayBadge /><h2>{picking}</h2></div>
-        <ArtReplay key={turn} strokes={strokes} drawingMs={game.drawingMs} tv />
+        <div className="game-row"><ReplayBadge speed={speed} /><h2>{picking}</h2></div>
+        <ArtReplay key={turn} strokes={strokes} drawingMs={game.drawingMs} speed={speed} tv />
         <TvInvite />
         <Scores game={game} />
         <Round game={game} />
@@ -287,7 +288,7 @@ export function Match({ game, exit }: { game: Game; exit: () => void }) {
         <>
           {!replaying && <Face player={game.fun ? turn % 8 : drawerIndex} />}
           <h2>{picking}</h2>
-          {replaying ? <ArtReplay key={turn} strokes={strokes} drawingMs={game.drawingMs} /> : (
+          {replaying ? <ArtReplay key={turn} strokes={strokes} drawingMs={game.drawingMs} speed={localSpeed} /> : (
             <p>{game.fun ? 'Get ready to guess out loud!' : watching ? guessing : 'You’re guessing!'} The drawing will appear here.</p>
           )}
         </>

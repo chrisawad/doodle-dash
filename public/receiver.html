@@ -231,7 +231,7 @@
       #invite[aria-pressed="true"] #zoom-hint { display: block }
     </style>
     <script defer src="https://www.gstatic.com/cast/sdk/libs/caf_receiver/v3/cast_receiver_framework.js"></script>
-    <script defer src="./receiver.js?v=6"></script>
+    <script defer src="./receiver.js?v=7"></script>
   </head>
   <body>
     <svg xmlns="http://www.w3.org/2000/svg" width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -270,7 +270,7 @@
             <svg aria-hidden="true" viewBox="0 0 32 22" fill="currentColor">
               <path d="M1 2Q1 0 3 1L16 10V2Q16 0 18 1L31 10Q32 11 31 12L18 21Q16 22 16 20V12L3 21Q1 22 1 20Z"/>
             </svg>
-            4× replay
+            <span id="replay-speed">8× replay</span>
           </p>
           <p id="status"></p>
           <div id="watch">

@@ -1,6 +1,13 @@
 import type { Game } from './game.ts'
 import type { Stroke } from './protocol.ts'
 
+export const REPLAY_SPEEDS = [1, 2, 4, 8, 16] as const
+export type ReplaySpeed = (typeof REPLAY_SPEEDS)[number]
+
+export function replaySpeed(value?: unknown): ReplaySpeed {
+  return REPLAY_SPEEDS.find((speed) => speed === value) ?? 8
+}
+
 export function hasReplay(game: Game | null, strokes: Stroke[]) {
   return !!game && game.turn > 0 && (game.phase === 'handoff' || game.phase === 'choose') &&
     strokes.some((line) => line.color.toLowerCase() !== '#ffffff')
@@ -8,8 +15,9 @@ export function hasReplay(game: Game | null, strokes: Stroke[]) {
 
 // Strokes have coordinates but no timestamps. Spread the turn over the path
 // length so a sparse straight line moves as smoothly as a densely sampled curve.
-export function createReplay(strokes: Stroke[], drawingMs = 12_000) {
-  const duration = Math.max(1, drawingMs / 4)
+export function createReplay(strokes: Stroke[], drawingMs?: number, speed?: ReplaySpeed) {
+  // Older senders do not include timing. Keep their short preview.
+  const duration = drawingMs === undefined ? 3000 : Math.max(1, drawingMs / replaySpeed(speed))
   const cycle = duration + 1200
   let total = 0
   const paths = strokes.map(({ points }) => {

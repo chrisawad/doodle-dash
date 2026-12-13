@@ -399,7 +399,33 @@ test('Just for fun shares ink with the TV, keeps prompts private and makes the t
   await expect(page.locator('.scores')).toHaveCount(0)
 })
 
-test('waiting players and TV see the drawing loop at 4× until the next word is picked', async ({
+test('replay speed defaults to 8× and stays saved on this device', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 568 })
+  await page.goto(root)
+  await press(page, 'Settings')
+  const dialog = page.getByRole('dialog', { name: 'Settings' })
+  await expect(dialog.locator('input[name="replay-speed"]')).toHaveCount(5)
+  await expect(dialog.locator('#replay-8')).toBeChecked()
+  for (const speed of [1, 2, 4, 8, 16]) {
+    await expect(dialog.locator(`label[for="replay-${speed}"]`)).toBeInViewport({ ratio: 1 })
+  }
+  for (const [width, height] of [[320, 568], [568, 320]]) {
+    await page.setViewportSize({ width, height })
+    const rows = await dialog.locator('.replay-choice label').evaluateAll(labels =>
+      new Set(labels.map(label => label.getBoundingClientRect().top)).size,
+    )
+    expect(rows).toBe(1)
+    await expect(dialog.locator('.replay-scope')).toBeInViewport({ ratio: 1 })
+  }
+  await expect(dialog.locator('.replay-example strong')).toHaveText('7.5s replay')
+  await dialog.locator('label[for=replay-16]').click()
+  await expect(dialog.locator('.replay-example strong')).toHaveText('3.75s replay')
+  await page.reload()
+  await press(page, 'Settings')
+  await expect(dialog.locator('#replay-16')).toBeChecked()
+})
+
+test('a waiting player can change the 8× loop on their phone and TV until the next word is picked', async ({
   page: host,
   browser,
   baseURL,
@@ -440,9 +466,11 @@ test('waiting players and TV see the drawing loop at 4× until the next word is 
     for (const view of [host, tv]) await expect(replay(view)).toBeVisible()
     await expect(guest.locator('.art-replay')).toHaveCount(0)
     expect(await complete(host)).toBe(true)
-    // A 24-second turn runs for six seconds at 4×, then holds for 1.2 seconds.
+    await expect(host.getByText('Last drawing', { exact: true })).toBeVisible()
+    // A 24-second turn runs for three seconds at 8×, then holds for 1.2 seconds.
     if (pages) {
-      await tv.clock.runFor(5500)
+      await expect(tv.getByText('8× replay', { exact: true })).toBeVisible()
+      await tv.clock.runFor(2500)
       expect(await marked(tv)).toBe(true)
       expect(await complete(tv)).toBe(false)
       await tv.clock.runFor(800)
@@ -472,10 +500,28 @@ test('waiting players and TV see the drawing loop at 4× until the next word is 
       expect(await marked(tv)).toBe(true)
       expect(await complete(tv)).toBe(false)
       expect(await complete(host)).toBe(true)
+      await tv.clock.runFor(2500)
+      expect(await complete(tv)).toBe(true)
+    }
+
+    // No turn change. Only the phone that opened this TV controls its replay.
+    await host.emulateMedia({ reducedMotion: 'no-preference' })
+    await press(host, 'Settings')
+    await host.locator('label[for=replay-4]').click()
+    await press(host, 'Close')
+    await expect(host.getByText('4× replay', { exact: true })).toBeVisible()
+    if (pages) {
+      await expect(tv.getByText('4× replay', { exact: true })).toBeVisible()
+      expect(await complete(tv)).toBe(false)
       await tv.clock.runFor(5500)
+      expect(await complete(tv)).toBe(false)
+      await tv.clock.runFor(800)
       expect(await complete(tv)).toBe(true)
       await tv.clock.resume()
     }
+    await press(guest, 'Settings')
+    await expect(guest.locator('#replay-8')).toBeChecked()
+    await press(guest, 'Close')
     await choices.first().click()
     for (const view of [host, guest, tv]) {
       await expect(view.getByRole('timer')).toBeVisible()

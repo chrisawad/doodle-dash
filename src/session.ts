@@ -3,6 +3,7 @@ import { castActive, castSessionId, customReceiver, detachCast, onCast, resumeCa
 import { routeGameAudio } from './sound.ts'
 import type { SetupDraft } from './Setup.tsx'
 import { addInk } from './Board.tsx'
+import { hasReplay, replaySpeed, type ReplaySpeed } from './replay.ts'
 import {
   createGame,
   applyAction,
@@ -17,6 +18,7 @@ import { checkpoint, forget, read, recover, refreshBackup, remember, rememberCas
 type Status = 'idle' | 'connecting' | 'connected' | 'reconnecting'
 type Session = {
   game: Game | null
+  replaySpeed: ReplaySpeed
   strokes: Stroke[]
   seat: Role | null
   code: string
@@ -30,7 +32,7 @@ type Session = {
   tvStatus: Status
   viewers: number
 }
-const initial: Session = {
+const initial: Omit<Session, 'replaySpeed'> = {
   game: null,
   strokes: [],
   seat: null,
@@ -45,7 +47,14 @@ const initial: Session = {
   tvStatus: 'idle',
   viewers: 0,
 }
-let current = initial
+function savedReplaySpeed() {
+  try {
+    return replaySpeed(Number(localStorage.getItem('dd-replay-speed')))
+  } catch {
+    return replaySpeed()
+  }
+}
+let current: Session = { ...initial, replaySpeed: savedReplaySpeed() }
 const listeners = new Set<() => void>()
 function subscribe(cb: () => void) {
   listeners.add(cb)
@@ -62,11 +71,23 @@ function set(update: Partial<Session>) {
   for (const cb of listeners) cb()
 }
 
+export function changeReplaySpeed(speed: ReplaySpeed) {
+  set({ replaySpeed: speed })
+  try {
+    localStorage.setItem('dd-replay-speed', String(speed))
+  } catch {
+    // The choice still applies until the tab closes.
+  }
+  if (hasReplay(current.game, current.strokes)) publish()
+}
+
 function publish() {
   const { game, strokes } = current
   const full = game && game.names.length + (game.queue?.length ?? 0) >= MAX_PLAYERS
   const invite = !full && typeof current.seat === 'number' ? current.code : undefined
-  mirror.send({ type: 'publish', game: game && publicGame(game, 'tv'), strokes, now: Date.now(), invite })
+  const display = game && publicGame(game, 'tv')
+  if (display) display.replaySpeed = current.replaySpeed
+  mirror.send({ type: 'publish', game: display, strokes, now: Date.now(), invite })
 }
 
 let castInvite: { code: string; png: string } | undefined

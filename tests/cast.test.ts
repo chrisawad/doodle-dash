@@ -92,11 +92,16 @@ test(
     const next = await afterUpdate(first)
     const [r, g, b] = await pixel(next)
     assert.ok(r > 230 && g < 30 && b < 30)
-    // A centered first tap is visible throughout the replay, even at loop boundaries.
-    room.strokes.unshift({ color: '#0000ff', width: 60, points: [500, 375] })
+    // The replay starts with a centered blue tap. Keep later ink away from
+    // that pixel so any frame, including a completed fast loop, is valid.
+    room.strokes = [
+      { color: '#0000ff', width: 60, points: [500, 375] },
+      { color: '#ff0000', width: 60, points: [450, 500, 550, 500] },
+    ]
     applyAction(game, { type: 'solved' })
     applyAction(game, { type: 'next' })
-    game.drawingMs = 60_000
+    game.drawingMs = 12_000
+    game.replaySpeed = 16
     const [rr, gg, bb] = await pixel(await afterUpdate(next))
     assert.ok(bb > 230 && rr < 30 && gg < 30)
     active = false

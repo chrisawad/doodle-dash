@@ -311,19 +311,35 @@ test('registered Cast receiver works from static files without a room or video s
   await tv.clock.pauseAt(new Date((await tv.evaluate(() => Date.now())) + 5000))
   applyAction(game, { type: 'next' })
   game.drawingMs = 60_000
+  delete game.replaySpeed
   await deliver({ ...waiting, game, strokes: [replayInk[2]] })
   await expect(replay).toBeHidden()
   await expect(board).toBeHidden()
   await deliver({ ...waiting, game, strokes: replayInk })
-  await expect(replay).toHaveText('4× replay')
+  await expect(replay).toHaveText('8× replay')
   await expect(replay).toBeVisible()
   await expect(tv.locator('#status')).toHaveText('Maya is picking a word…')
   await expect(image).toBeVisible()
   await expect(tv.locator('dt')).toHaveCount(2)
   await expect(tv.locator('#answer')).toBeEmpty()
   await expect(tv.locator('#clock')).toBeHidden()
-  // A 60-second drawing plays in 15 seconds. Six seconds in, only
-  // the first 40% of the drawing should have appeared.
+  // The default plays 60 seconds in 7.5. Invalid speeds also mean 8×,
+  // so a bad value cannot restart the existing replay or change its rate.
+  await tv.clock.fastForward(3000)
+  expect(await pixel(300, 200)).toEqual([0, 0, 255])
+  expect(await pixel(800, 200)).toEqual(white)
+  for (const replaySpeed of [3, 0, 999, '4']) {
+    await deliver({ ...waiting, game: { ...game, replaySpeed }, strokes: replayInk })
+    await expect(replay).toHaveText('8× replay')
+  }
+  await tv.clock.fastForward(4800)
+  expect(await pixel(300, 200)).toEqual(white)
+  expect(await pixel(800, 200)).toEqual([0, 0, 255])
+  // Switch during the next loop. At 4× the same drawing takes 15 seconds.
+  await tv.clock.fastForward(2500)
+  game.replaySpeed = 4
+  await deliver({ ...waiting, game, strokes: replayInk })
+  await expect(replay).toHaveText('4× replay')
   await tv.clock.fastForward(6000)
   expect(await pixel(400, 400)).toEqual(red)
   expect(await pixel(300, 200)).toEqual([0, 0, 255])
@@ -355,6 +371,14 @@ test('registered Cast receiver works from static files without a room or video s
   await tv.clock.fastForward(1200)
   expect(await pixel(300, 200)).toEqual([0, 0, 255])
   expect(await pixel(800, 200)).toEqual(white)
+  for (const replaySpeed of [1, 2, 16]) {
+    await deliver({ ...waiting, game: { ...game, replaySpeed }, strokes: replayInk })
+    await expect(replay).toHaveText(replaySpeed + '× replay')
+    await expect(tv.locator('#answer')).toBeEmpty()
+  }
+  await tv.clock.fastForward(4000)
+  expect(await pixel(300, 200)).toEqual(white)
+  expect(await pixel(800, 200)).toEqual([0, 0, 255])
   expect(await toneFrequencies()).toEqual([440, 660])
   await tv.clock.resume()
 
@@ -473,8 +497,9 @@ test('registered Cast receiver works from static files without a room or video s
   await expect(tv.locator('dl')).toBeEmpty()
   await expect(image).not.toHaveAttribute('src')
   // Reduced motion shows the complete image immediately, including erasures.
-  await deliver({ ...waiting, game: fun, strokes: replayInk })
+  await deliver({ ...waiting, game: { ...fun, replaySpeed: 2 }, strokes: replayInk })
   await expect(replay).toBeVisible()
+  await expect(replay).toHaveText('2× replay')
   await expect(tv.locator('#status')).toHaveText('Pass to the next artist')
   await expect(tv.locator('dl')).toBeHidden()
   await expect(image).toBeHidden()
