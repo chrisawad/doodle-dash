@@ -15,6 +15,17 @@ test.beforeEach(async ({ page }) => prepare(page))
 
 test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true })
 const press = (page: Page, name: string) => page.getByRole('button', { name, exact: true }).click()
+test('top help explains points, the first-minute bonus and extra time', async ({ page }) => {
+  await page.goto(root)
+  await press(page, 'Scoring and how to play')
+  const dialog = page.getByRole('dialog', { name: 'How scoring works' })
+  await expect(dialog.locator('dd')).toHaveText(['50 pts', '100 pts + bonus'])
+  await expect(dialog).toContainText('first minute')
+  await expect(dialog).toContainText('Guess after 70 seconds and earn 100')
+  await press(page, 'Close')
+  await expect(dialog).toBeHidden()
+})
+
 async function oneRound(page: Page) {
   await expect(page.locator('#rounds')).toHaveText('3')
   await press(page, 'Fewer rounds')
@@ -147,7 +158,8 @@ test('Kids mode belongs to the device and lets the artist hear and preview the o
       expect(decks.medium).toContain(word)
       const image = row.locator('.see-word')
       await expect(image).toHaveAccessibleName('See ' + word)
-      expect(await image.locator('img').getAttribute('src')).toBe(pictureFor(word))
+      await expect(image.locator('img')).toHaveCount(0)
+      await expect(image.locator('svg')).toBeVisible()
       await expect(row.locator('.speak-word')).toHaveAccessibleName('Hear ' + word)
     }
     const choice = choices.nth(1)
@@ -157,6 +169,8 @@ test('Kids mode belongs to the device and lets the artist hear and preview the o
     await expect(modal).toBeVisible()
     await modal.locator('.word-picture').evaluate((img: HTMLImageElement) => img.decode())
     await press(page, 'Close')
+    await expect(choices.locator('.thumbnail')).toHaveCount(1)
+    await expect(choice.locator('.thumbnail')).toHaveAttribute('src', pictureFor(words[1]))
     await expect(choices.locator('.word-label')).toHaveText(words)
     expect((await speechCalls(page)).filter((event) => event !== '[cancel]')).toEqual([])
     const hear = choice.getByRole('button', { name: 'Hear ' + words[1], exact: true })
@@ -180,7 +194,11 @@ test('Kids mode belongs to the device and lets the artist hear and preview the o
     await choice.locator('.pick-word').tap()
     await expect(page.getByRole('timer')).toBeVisible()
     expect((await speechCalls(page)).slice(calls.length)).toContain('[cancel]')
-    expect(await page.locator('.kids-row .thumbnail').getAttribute('src')).toBe(pictureFor(words[1]))
+    await expect(page.locator('.kids-row .thumbnail')).toHaveCount(0)
+    await press(page, 'See ' + words[1])
+    await expect(modal).toBeVisible()
+    await press(page, 'Close')
+    await expect(page.locator('.kids-row .thumbnail')).toHaveAttribute('src', pictureFor(words[1]))
     await expect(page.locator('.secret')).toContainText(words[1])
     for (const viewer of [guest, tv]) {
       await expect(viewer.getByText('Ana is drawing')).toBeVisible()
@@ -232,7 +250,7 @@ test('Kids mode preserves hard difficulty and works on a small phone without spe
   const word = await picks.last().locator('.word-label').innerText()
   expect(decks.hard).toContain(word)
   await page.context().setOffline(true)
-  await expect(page.locator('.see-word .thumbnail')).toHaveCount(3)
+  await expect(page.locator('.see-word .thumbnail')).toHaveCount(0)
   await page.locator('.see-word').last().tap()
   const preview = page.getByRole('dialog', { name: word })
   await expect(preview).toBeVisible()
@@ -242,6 +260,7 @@ test('Kids mode preserves hard difficulty and works on a small phone without spe
   await press(page, 'Close')
   await expect(page.getByRole('timer')).toHaveCount(0)
   await expect(page.locator('button.see-word')).toHaveCount(3)
+  await expect(page.locator('.see-word .thumbnail')).toHaveCount(1)
   await picks.last().tap()
   await expect(page.locator('.secret')).toHaveText('Show word')
   await expect(page.locator('.speak-word, .see-word')).toHaveCount(0)
@@ -324,6 +343,58 @@ test('pass and play keeps choices private, accepts spoken answers, hands off and
   await page.getByRole('dialog').getByText('Leave game', { exact: true }).click()
   await expect(page.getByText('Start game')).toBeVisible()
   await tv.close()
+})
+
+test('Just for fun shares ink with the TV, keeps prompts private and makes the timer optional', async ({
+  page,
+}) => {
+  await page.goto(root)
+  await page.locator('label[for=fun]').click()
+  await expect(page.getByPlaceholder('Player 1')).toBeHidden()
+  await expect(page.getByPlaceholder('Player 2')).toBeHidden()
+  await expect(page.locator('#timed')).not.toBeChecked()
+  await expect(page.locator('#rounds, #seconds')).toHaveCount(0)
+  const tv = await tvScreen(page)
+  try {
+    await press(page, 'Start game')
+    for (const [action, title] of [['Guessed it!', 'Guessed it!'], ['Reveal word', 'Word revealed!']]) {
+      await expect(page.getByText('Who’s drawing next?')).toBeVisible()
+      await press(page, 'I’m ready')
+      const choices = page.locator('.choices > button')
+      await expect(choices).toHaveCount(3)
+      const words = await choices.allTextContents()
+      await expect(tv.getByText('Choosing a secret word…')).toBeVisible()
+      for (const word of words) await expect(tv.getByText(word, { exact: true })).toHaveCount(0)
+      await choices.first().click()
+      await expect(tv.locator('canvas')).toBeVisible()
+      await expect.poll(() => marked(tv)).toBe(false)
+      await draw(page)
+      await expect.poll(() => marked(tv)).toBe(true)
+      await expect(tv.locator('.secret, .word, .tv-invite')).toHaveCount(0)
+      await expect(tv.getByText(words[0], { exact: true })).toHaveCount(0)
+      for (const view of [page, tv]) await expect(view.getByRole('timer')).toHaveCount(0)
+      await press(page, action)
+      for (const view of [page, tv]) {
+        await expect(view.locator('.result h2')).toHaveText(title)
+        await expect(view.locator('.word')).toHaveText(words[0])
+        await expect(view.locator('.scores')).toHaveCount(0)
+      }
+      await press(page, action === 'Guessed it!' ? 'Next turn' : 'Back to setup')
+    }
+  } finally {
+    await tv.close()
+  }
+
+  await page.locator('label[for=fun]').click()
+  await page.locator('label[for=timed]').click()
+  await page.locator('#seconds').fill('150')
+  await press(page, 'Start game')
+  await pick(page)
+  await expect(page.getByRole('timer')).toHaveText(/^2:[0-3]\d$/)
+  await page.clock.install()
+  await page.clock.fastForward(151_000)
+  await expect(page.getByText('Time’s up!')).toBeVisible()
+  await expect(page.locator('.scores')).toHaveCount(0)
 })
 
 test('two phones sync with TV, resume, and credit both spoken and typed guesses', async ({

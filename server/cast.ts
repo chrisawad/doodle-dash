@@ -10,7 +10,7 @@ import type { Express } from 'express'
 import { QRCodeSVG } from 'qrcode.react'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { publicGame, TURN_SECONDS, type Game } from '../src/game.ts'
+import { publicGame, turnDuration, type Game } from '../src/game.ts'
 import { paintStroke } from '../src/paint.ts'
 import type { Stroke } from '../src/protocol.ts'
 
@@ -96,10 +96,11 @@ function tvRenderer(origin: string) {
       }
       return
     }
-    const { names, scores, turn, phase, correct } = game
-    const artist = turn % names.length
+    const { names, scores, turn, phase, correct, fun } = game
+    const artist = fun ? 0 : turn % names.length
     const order = names.map((_, i) => i).sort((a, b) => scores[b] - scores[a])
     const active = phase === 'drawing'
+    const timed = active && game.deadline > 0
     const finished = phase === 'finished'
     const result = phase === 'result'
 
@@ -111,6 +112,8 @@ function tvRenderer(origin: string) {
       ctx.scale(0.832, 0.832)
       for (const stroke of strokes) paintStroke(ctx, stroke)
       ctx.restore()
+    } else if (fun) {
+      text(phase === 'choose' ? 'Choosing a secret word…' : 'Pass to the next artist', 468, 360, 52, 740)
     } else {
       const winner = scores[order[0]] === scores[order[1]] ? 'It’s a tie!' : names[order[0]] + ' wins!'
       text(finished ? 'Final scores' : 'Up next', 468, 254, 40, 740)
@@ -118,19 +121,26 @@ function tvRenderer(origin: string) {
       text(finished ? 'Thanks for playing!' : 'Choosing a secret word…', 468, 462, 48, 740)
     }
 
+    ctx.save()
+    // Center the header and turn card when there is no scoreboard underneath.
+    if (fun) ctx.translate(0, 216)
     brand(1070, 63, 47)
-    const round = Math.floor(turn / names.length) + 1
-    text(`Round ${round} of ${game.rounds} · ${game.difficulty}`, 1070, 117, 28, 302)
-    panel(918, 149, 304, 96, active && seconds <= 10 ? '#ff9388' : gold)
+    const label = fun
+      ? 'Just for fun'
+      : `Round ${Math.floor(turn / names.length) + 1} of ${game.rounds} · ${game.difficulty}`
+    text(label, 1070, 117, 28, 302)
+    panel(918, 149, 304, 96, timed && seconds <= 10 ? '#ff9388' : gold)
     if (result) {
-      text(correct ? 'Guessed it!' : 'Time’s up!', 1070, 175, 30, 266)
+      text(correct ? 'Guessed it!' : fun && game.revealed ? 'The word was' : 'Time’s up!', 1070, 175, 30, 266)
       text(game.word, 1070, 216, 37, 274)
-    } else if (active) {
+    } else if (timed) {
       text('Guess the word!', 1070, 170, 26, 272)
       text(`${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`, 1070, 212, 54, 264)
     } else {
-      text(finished ? 'Game over' : 'Get ready!', 1070, 197, 43, 272)
+      text(active ? 'Guess the word!' : finished ? 'Game over' : 'Get ready!', 1070, 197, 43, 272)
     }
+    ctx.restore()
+    if (fun) return
 
     const height = qr ? 207 : 402
     const compact = names.length > 3
@@ -171,7 +181,7 @@ function tvRenderer(origin: string) {
   let lastStroke: Stroke | undefined
   let frame: Buffer | undefined
   return async ({ game, strokes, invite }: Room) => {
-    const next = invite && /^[A-Z2-9]{5}$/.test(invite) ? invite : undefined
+    const next = !game?.fun && invite && /^[A-Z2-9]{5}$/.test(invite) ? invite : undefined
     if (code !== next) {
       // Cache the locally generated QR across strokes and timer ticks.
       code = next
@@ -184,7 +194,9 @@ function tvRenderer(origin: string) {
     }
     const state = game && publicGame(game, 'tv')
     const seconds =
-      state?.phase === 'drawing' ? Math.max(0, Math.ceil((state.deadline - Date.now()) / 1000)) : TURN_SECONDS
+      state?.phase === 'drawing' && state.deadline > 0
+        ? Math.max(0, Math.min(turnDuration(state), Math.ceil((state.deadline - Date.now()) / 1000)))
+        : 0
     const last = strokes.at(-1)
     const key = JSON.stringify([state, code, seconds, strokes.length, last?.points.length])
     if (frame && key === previous && last === lastStroke) return frame

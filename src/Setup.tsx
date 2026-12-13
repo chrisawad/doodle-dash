@@ -9,16 +9,34 @@ import {
   KeyRound,
   LockKeyhole,
   Globe,
+  PartyPopper,
+  Trophy,
   Copy,
   Check,
 } from 'lucide-react'
 import { QRCodeSVG } from 'qrcode.react'
-import { validateName, validateNames, type Difficulty } from './game.ts'
+import {
+  createFunGame, createGame, MAX_TURN_SECONDS, TURN_SECONDS, validateName, validateNames, type Difficulty,
+} from './game.ts'
 import { start, connect, useSession, clearError } from './session.ts'
 import { Face, Star } from './Art.tsx'
 import { KidsSwitch } from './Kids.tsx'
 
 type Mode = 'local' | 'create' | 'join' | 'watch'
+type NameField = 'p1' | 'p2' | 'private' | 'public'
+const namePrefix = 'dd-name:'
+function loadNames() {
+  const names = { p1: '', p2: '', private: '', public: '' }
+  try {
+    for (const field of Object.keys(names) as NameField[]) {
+      names[field] = localStorage.getItem(namePrefix + field)?.slice(0, 16) ?? ''
+    }
+  } catch {
+    // Storage can be disabled in private browsing.
+  }
+  return names
+}
+
 const submitLabels = {
   local: 'Start game',
   create: 'Create room',
@@ -88,7 +106,7 @@ export function Waiting() {
         <p className="waiting" role="status">
           Waiting for another player…
         </p>
-        <p>Anyone can join. Keep this screen open or tap Leave to close the game.</p>
+        <p>Your game is open. Keep this screen open for someone with the same settings, or tap Leave.</p>
       </section>
     )
   }
@@ -109,20 +127,37 @@ export function Waiting() {
 export function Setup({ mode, onMode }: { mode: Mode; onMode: (mode: Mode) => void }) {
   const { status, error } = useSession()
   const [rounds, setRounds] = useState(3)
+  const [casual, setCasual] = useState(false)
+  const [timed, setTimed] = useState(false)
+  const [seconds, setSeconds] = useState(String(TURN_SECONDS))
+  const adjust = (delta: number) =>
+    setSeconds(String(Math.max(1, Math.min(MAX_TURN_SECONDS, Math.round(Number(seconds)) + delta))))
   const [difficulty, choose] = useState<Difficulty>('easy')
   const [issue, report] = useState('')
   const [visibility, setVisibility] = useState<'private' | 'public'>('private')
-  const [joiningPublic, setJoiningPublic] = useState(false)
   const params = new URLSearchParams(location.search)
   const busy = status === 'connecting' || status === 'reconnecting'
   const local = mode === 'local'
+  const fun = local && casual
   const watch = mode === 'watch'
   const joining = mode === 'join' || watch
   const publicGame = mode === 'create' && visibility === 'public'
-  const publicJoin = publicGame && joiningPublic
+  // Never prefill a public nickname from a private game.
+  const nameFields: NameField[] = local ? ['p1', 'p2'] : [publicGame ? 'public' : 'private']
+  const [savedNames, setSavedNames] = useState(loadNames)
+  function remember(field: NameField, value: string) {
+    setSavedNames((current) => ({ ...current, [field]: value }))
+    try {
+      if (value) localStorage.setItem(namePrefix + field, value)
+      else localStorage.removeItem(namePrefix + field)
+    } catch {
+      // Keep the fields usable even when this device cannot save them.
+    }
+  }
+
   const nameLabel = publicGame ? 'Your nickname' : 'Your name'
   const nameHint = publicGame ? 'Enter a nickname' : 'Enter your name'
-  const submitLabel = publicGame ? 'Create public game' : submitLabels[mode]
+  const submitLabel = publicGame ? 'Join public game' : submitLabels[mode]
   function change(value: Mode) {
     onMode(value)
     setVisibility('private')
@@ -132,6 +167,7 @@ export function Setup({ mode, onMode }: { mode: Mode; onMode: (mode: Mode) => vo
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (busy) return
+    if (fun) return start(createFunGame(difficulty, timed ? Number(seconds) : undefined))
     const form = event.currentTarget
     const values = new FormData(form)
     const names: [string, string] = [String(values.get('name') || ''), String(values.get('friend') || '')]
@@ -145,14 +181,11 @@ export function Setup({ mode, onMode }: { mode: Mode; onMode: (mode: Mode) => vo
     const code = String(values.get('room') || '')
       .trim()
       .toUpperCase()
-    if (local) start(names, difficulty, rounds)
+    const turnSeconds = Number(seconds)
+    if (local) start(createGame(names, difficulty, rounds, turnSeconds))
     else if (watch) connect({ type: 'watch', code })
-    else if (publicGame) {
-      const join = (event.nativeEvent as SubmitEvent).submitter?.getAttribute('name') === 'joinPublic'
-      setJoiningPublic(join)
-      if (join) connect({ type: 'joinPublic', name: names[0] })
-      else connect({ type: 'create', name: names[0], difficulty, rounds, public: true })
-    } else if (mode === 'create') connect({ type: 'create', name: names[0], difficulty, rounds })
+    else if (publicGame) connect({ type: 'joinPublic', name: names[0], difficulty, rounds, turnSeconds })
+    else if (mode === 'create') connect({ type: 'create', name: names[0], difficulty, rounds, turnSeconds })
     else connect({ type: 'join', code, name: names[0], invited: params.has('invite') })
   }
 
@@ -197,6 +230,26 @@ export function Setup({ mode, onMode }: { mode: Mode; onMode: (mode: Mode) => vo
           </div>
         </fieldset>
       )}
+      {local && (
+        <fieldset>
+          <legend className="sr">Pass &amp; play rules</legend>
+          <div className="options visibility rules">
+            <div>
+              <input className="sr" type="radio" name="rules" id="scored" checked={!fun}
+                onChange={() => setCasual(false)} />
+              <label htmlFor="scored"><Trophy aria-hidden="true" />Keep score</label>
+            </div>
+            <div>
+              <input className="sr" type="radio" name="rules" id="fun" checked={fun}
+                onChange={() => setCasual(true)} />
+              <label htmlFor="fun"><PartyPopper aria-hidden="true" />Just for fun</label>
+            </div>
+          </div>
+          {fun && (
+            <p className="fun-hint">Anyone can draw. Guess out loud and keep playing without names or scores.</p>
+          )}
+        </fieldset>
+      )}
       {mode === 'create' && (
         <fieldset disabled={busy}>
           <legend className="sr">Game visibility</legend>
@@ -223,7 +276,7 @@ export function Setup({ mode, onMode }: { mode: Mode; onMode: (mode: Mode) => vo
         </fieldset>
       )}
       {!watch && (
-        <fieldset>
+        <fieldset hidden={fun} disabled={fun || busy}>
           <legend>{local ? 'Players' : nameLabel}</legend>
           {publicGame && (
             <p className="public-hint" id="public-hint">
@@ -231,8 +284,8 @@ export function Setup({ mode, onMode }: { mode: Mode; onMode: (mode: Mode) => vo
             </p>
           )}
           <div className="names">
-            {(local ? [0, 1] : [0]).map((i) => (
-              <div className="name-box" key={publicGame ? 'nickname' : i}>
+            {nameFields.map((field, i) => (
+              <div className="name-box" key={field}>
                 <label htmlFor={'player' + i}>
                   <Face player={mode === 'join' ? 1 : i} />
                   <span className="sr">{local ? 'Player ' + (i + 1) : nameLabel}</span>
@@ -243,7 +296,9 @@ export function Setup({ mode, onMode }: { mode: Mode; onMode: (mode: Mode) => vo
                   type="text"
                   maxLength={16}
                   required
-                  autoComplete={publicGame ? 'section-public nickname' : `section-p${i} nickname`}
+                  value={savedNames[field]}
+                  onChange={(event) => remember(field, event.target.value)}
+                  autoComplete={`section-${field} nickname`}
                   placeholder={local ? 'Player ' + (i + 1) : nameHint}
                   enterKeyHint={(!i && local) || joining ? 'next' : 'done'}
                   aria-invalid={!!issue}
@@ -260,20 +315,6 @@ export function Setup({ mode, onMode }: { mode: Mode; onMode: (mode: Mode) => vo
         </fieldset>
       )}
       {!watch && <KidsSwitch />}
-      {publicGame && (
-        <>
-          {error && joiningPublic && (
-            <p role="alert" className="error">
-              {error}
-            </p>
-          )}
-          <button className="btn primary public-action" type="submit" name="joinPublic" disabled={busy}>
-            {busy && joiningPublic ? 'Connecting…' : 'Join public game'}
-            <ArrowRight aria-hidden="true" />
-          </button>
-          <p className="public-divider">Or create your own</p>
-        </>
-      )}
       {joining ? (
         <div className="code-input">
           <label htmlFor="room">Room code</label>
@@ -295,7 +336,7 @@ export function Setup({ mode, onMode }: { mode: Mode; onMode: (mode: Mode) => vo
         </div>
       ) : (
         <>
-          <fieldset>
+          <fieldset disabled={busy}>
             <legend>Difficulty</legend>
             <div className="options levels">
               {(['easy', 'medium', 'hard'] as const).map((level, i) => (
@@ -321,41 +362,95 @@ export function Setup({ mode, onMode }: { mode: Mode; onMode: (mode: Mode) => vo
               ))}
             </div>
           </fieldset>
-          <div className="round-line">
-            <label htmlFor="rounds">Rounds</label>
-            <div className="stepper">
-              <button
-                type="button"
-                aria-label="Fewer rounds"
-                disabled={rounds === 1}
-                onClick={() => setRounds((n) => n - 1)}
-              >
-                <Minus />
-              </button>
-              <output id="rounds" name="rounds">
-                {rounds}
-              </output>
-              <button
-                type="button"
-                aria-label="More rounds"
-                disabled={rounds === 10}
-                onClick={() => setRounds((n) => n + 1)}
-              >
-                <Plus />
-              </button>
+          {fun ? (
+            <label className="mode-switch" htmlFor="timed">
+              <span className="mode-icon" aria-hidden="true">⏱️</span>
+              Turn timer
+              <input
+                type="checkbox"
+                {...{ switch: '' }}
+                role="switch"
+                id="timed"
+                checked={timed}
+                onChange={(event) => setTimed(event.target.checked)}
+              />
+            </label>
+          ) : (
+            <div className="round-line">
+              <label htmlFor="rounds">Rounds</label>
+              <div className="stepper">
+                <button
+                  type="button"
+                  aria-label="Fewer rounds"
+                  disabled={busy || rounds === 1}
+                  onClick={() => setRounds((n) => n - 1)}
+                >
+                  <Minus />
+                </button>
+                <output id="rounds" name="rounds">
+                  {rounds}
+                </output>
+                <button
+                  type="button"
+                  aria-label="More rounds"
+                  disabled={busy || rounds === 10}
+                  onClick={() => setRounds((n) => n + 1)}
+                >
+                  <Plus />
+                </button>
+              </div>
             </div>
-          </div>
+          )}
+          {(!fun || timed) && (
+            <div className="round-line duration">
+              <label htmlFor="seconds">Seconds per turn</label>
+              <div className="stepper">
+                <button
+                  type="button"
+                  aria-label="Subtract 15 seconds"
+                  disabled={busy || Number(seconds) <= 1}
+                  onClick={() => adjust(-15)}
+                >
+                  <Minus />
+                </button>
+                <input
+                  id="seconds"
+                  type="number"
+                  inputMode="numeric"
+                  min={1}
+                  max={MAX_TURN_SECONDS}
+                  disabled={busy}
+                  required
+                  value={seconds}
+                  onFocus={(event) => event.target.select()}
+                  onChange={(event) => setSeconds(event.target.value)}
+                />
+                <button
+                  type="button"
+                  aria-label="Add 15 seconds"
+                  disabled={busy || Number(seconds) >= MAX_TURN_SECONDS}
+                  onClick={() => adjust(15)}
+                >
+                  <Plus />
+                </button>
+              </div>
+            </div>
+          )}
         </>
       )}
-      {error && !publicJoin && (
+      {publicGame && (
+        <p className="public-match">
+          We’ll match your difficulty, rounds and timer. If no one’s waiting, we’ll open a game for you.
+        </p>
+      )}
+      {error && (
         <p role="alert" className="error">
           {error}
         </p>
       )}
-      <button className={publicGame ? 'btn public-action' : 'btn primary'} type="submit" disabled={busy}>
-        {publicGame && <Plus aria-hidden="true" />}
-        {busy && !publicJoin ? 'Connecting…' : submitLabel}
-        {!publicGame && <ArrowRight aria-hidden="true" />}
+      <button className={publicGame ? 'btn primary public-action' : 'btn primary'} type="submit" disabled={busy}>
+        {busy ? (publicGame ? 'Finding a game…' : 'Connecting…') : submitLabel}
+        <ArrowRight aria-hidden="true" />
       </button>
       {!local && !publicGame && (
         <button

@@ -7,7 +7,6 @@ import {
   publicGame,
   MAX_PLAYERS,
   type Action,
-  type Difficulty,
   type Game,
 } from './game.ts'
 import type { Ink, Join, Request, Response, Role, Stroke } from './protocol.ts'
@@ -290,8 +289,7 @@ export function leave() {
   set(initial)
   if (location.search) history.replaceState({}, '', location.pathname)
 }
-export function start(names: string[], difficulty: Difficulty, rounds: number) {
-  const game = createGame(names, difficulty, rounds)
+export function start(game: Game) {
   set({ game, strokes: [], miss: '', error: '' })
   saveLocal(game, [])
   publish()
@@ -299,7 +297,7 @@ export function start(names: string[], difficulty: Difficulty, rounds: number) {
 export function replay() {
   const { game, seat } = current
   if (seat !== null) room.send({ type: 'replay' })
-  else if (game) start(game.names, game.difficulty, game.rounds)
+  else if (game && !game.fun) start(createGame(game.names, game.difficulty, game.rounds, game.turnSeconds))
 }
 export function act(action: Action) {
   const { game, seat } = current

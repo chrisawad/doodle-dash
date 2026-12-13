@@ -137,7 +137,7 @@ if (process.env.NODE_TEST_CONTEXT)
           }
           return { read, ...connection }
         }
-        const host = open({ type: 'create', name: 'Adi', difficulty: 'easy', rounds: 1 })
+        const host = open({ type: 'create', name: 'Adi', difficulty: 'easy', rounds: 1, turnSeconds: 130 })
         const { code, token: owner } = await host.read('welcome')
         await host.read('state')
         const guest = open({ type: 'join', code, name: 'Pat' })
@@ -198,11 +198,13 @@ if (process.env.NODE_TEST_CONTEXT)
       })
       assert.equal(result.choice.choices.length, 3)
       for (const game of [result.guestChoice, result.tvChoice, result.resume.game!]) {
+        assert.equal(game.turnSeconds, 130)
         assert.equal(game.deck, undefined)
         assert.deepEqual(game.choices, [])
         assert.equal(game.word, '')
       }
       assert.equal(result.guestWord, '')
+      assert(result.resume.game!.deadline - result.resume.now > 60_000)
       assert.equal(result.tvWord, '')
       assert.deepEqual(result.guestInk, result.tvInk)
       assert.equal(result.resume.strokes.length, 1)

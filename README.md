@@ -1,19 +1,21 @@
 # Doodle Dash
 
-An installable drawing and guessing game for two people on one phone or groups of up to eight on separate devices. [Play Doodle Dash](https://chrisawad.github.io/doodle-dash/). The GitHub Pages build connects browsers directly using WebRTC. A separate Node version is included for groups who prefer a central room service or want to stream video to Google's default Chromecast receiver.
+An installable drawing and guessing game for a roomful of people on one phone or up to eight players on separate devices. [Play Doodle Dash](https://chrisawad.github.io/doodle-dash/). The GitHub Pages build connects browsers directly using WebRTC. A separate Node version is included for groups who prefer a central room service or want to stream video to Google's default Chromecast receiver.
 
 ## Play
 
-- **Pass & play** uses one phone. Enter both names and hand it to the named artist. The word hides automatically after the artist picks it. **Show word** toggles a private reminder on the phone.
+- **Pass & play → Keep score** uses one phone. Enter both names and hand it to the named artist. The word hides automatically after the artist picks it. **Show word** toggles a private reminder on the phone.
+- **Pass & play → Just for fun** lets anyone draw while everyone else guesses out loud. Tap **Guessed it!** or **Reveal word**, then pass the phone to whoever wants to draw next. Play unlimited turns without names or scores. The timer starts off.
 - **2–8 phones → Private** lets a host choose settings and create a room. Others can scan the QR code, follow the invite link, or select **Join with a code** and enter their name and the five-character code.
-- **2–8 phones → Public** lets you enter a nickname and join any open public game or create your own. The first match closes the public listing. If there is no match, create a public game and wait for another player. People you don't know can see your nickname, drawings and guesses. Avoid sharing personal details.
+- **2–8 phones → Public** lets you enter a nickname and tap **Join public game**. You'll join a waiting player with the same difficulty, round count and seconds per turn. If nobody matches, your phone opens a game and waits. Kids mode can differ between devices. The first match closes the public listing. People you don't know can see your nickname, drawings and guesses. Avoid sharing personal details.
+- This device remembers the two pass-and-play names, your private room name and your public nickname separately. Clear a field to forget that name.
 - **QR** opens a large invite on a player's phone or a small TV screen. Large TV views show the invite alongside the game. Anyone who scans the code can join. The first two players start playing. Up to six more can watch and wait for the next game. The host can finish the current game or choose **QR → Start next game** to bring everyone in early. A new game starts in round one with all scores at zero.
 - **Leave** removes a player and their score from a group. Everyone else keeps playing. If the artist leaves, the next artist draws. If only one active player remains and others are waiting, the next game starts with them. A game needs at least two people. Leaving a two-person game with nobody waiting closes the room.
 - Tap **Guessed it!** for a correct spoken answer and select the winner when several people are guessing. There is no microphone or voice recording. Other players can also type an answer on their phones. The first correct guess ends the turn.
-- Pick easy, medium or hard, then 1–10 rounds. The default is three. Each player draws once per round at the same difficulty. Every turn offers three fresh prompts. Choosing one starts the 60-second clock.
+- Pick easy, medium or hard. Scored games have 1–10 rounds with three by default. Each player draws once per round. Every turn offers three prompts. Choosing one starts the clock if enabled. Set **Seconds per turn** from 1 to 3,600 before play. The default is 60.
 - Turn on **Kids mode** on the device that needs it, at setup or before the artist taps **I’m ready**. This preference stays on that device. It works with the same words, difficulty and scoring. Tap a speaker to hear the word using the browser’s speech synthesis. Headphones keep it private. Speech depends on the device’s English voices and the game’s sound setting.
-- Tap a picture to enlarge it. All 336 prompts have offline pictures made with device emoji and small vector drawings. No image search or voice library is needed. Only the artist sees these controls. Looking before choosing a word keeps the timer stopped. During drawing, the clock keeps running.
-- A correct guess earns the guesser 100 plus the whole seconds still displayed. The artist earns 50. A guess with 23 seconds left earns 123 and 50 respectively. This rewards quick guesses while giving the artist a reason to make the drawing clear. A timeout earns neither player any points.
+- Each word starts with a picture icon. Tap it to see a large picture and reveal just that thumbnail. All 336 prompts have offline pictures made with device emoji and small vector drawings. No image search or voice library is needed. Only the artist sees these controls. Looking before choosing a word keeps the timer stopped. During drawing, the clock keeps running.
+- Tap **?** for scoring and rules. A correct guess earns the artist 50 points and the guesser 100 plus one point per second left in the first minute. Shorter turns award only the seconds left on the clock. On a 90-second turn a guess after 10 seconds earns 150 points, and a guess after 70 seconds earns 100. A timeout earns neither player any points.
 - Draw with a finger, mouse or pen. With a keyboard, focus the canvas and press Space to lower or lift the pen. Move with the arrow keys and hold Shift for larger steps. Use the toolbar arrow keys to pick a color or tool.
 
 ## Updates
@@ -39,7 +41,7 @@ The Pages tests use a local signaling fixture and Chromium’s WebRTC data chann
 
 ### Live rooms on Pages
 
-The host phone keeps the game state and timer. PeerJS Cloud introduces the browsers, which exchange moves over encrypted WebRTC data channels. Public discovery supports eight simultaneous waiting hosts per site. A waiting slot carries only a room code and is released on match or departure. Private hosts and TV sessions never advertise. Network addresses and connection metadata are visible to the signaling infrastructure and peers. Restrictive networks can prevent a direct connection. Pass & play works offline.
+The host phone keeps the game state and timer. PeerJS Cloud introduces the browsers, which exchange moves over encrypted WebRTC data channels. Public discovery supports eight simultaneous waiting hosts per site for each combination of game settings. A waiting slot carries only a room code and is released on match or departure. Private hosts and TV sessions never advertise. Network addresses and connection metadata are visible to the signaling infrastructure and peers. Restrictive networks can prevent a direct connection. Pass & play works offline.
 
 ### Returning to a game
 

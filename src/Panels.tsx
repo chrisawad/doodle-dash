@@ -34,23 +34,40 @@ export function Modal({ title, close, children }: { title: string; close: () => 
 
 export function Help({ close }: { close: () => void }) {
   return (
-    <Modal title="How to play" close={close}>
+    <Modal title="How scoring works" close={close}>
+      <dl className="points-guide">
+        <div><dt>Artist</dt><dd>50 pts</dd></div>
+        <div><dt>Guesser</dt><dd>100 pts + bonus</dd></div>
+      </dl>
+      <p>When someone guesses correctly, both players score. If time runs out, nobody scores.</p>
+      <div className="tip">
+        <b>Speed bonus</b>
+        <p>The guesser earns one extra point per second left in the first minute. On shorter turns, only the time on the clock counts.</p>
+        <b>On a 90-second turn</b>
+        <p>Guess after 10 seconds and earn 150 points. Guess after 70 seconds and earn 100.</p>
+      </div>
+      <p>Highest score wins! Choose <b>Just for fun</b> to play without scores.</p>
+      <h2 className="tv-heading">How to play</h2>
       <ol className="help">
         <li>
           <b>Pick a mode.</b> Pass one phone between you, invite friends to a private room, or choose Public
-          to find another player.
+          to find someone with the same difficulty, rounds and timer. If nobody matches, your game opens automatically.
+        </li>
+        <li>
+          <b>Just for fun.</b> In Pass &amp; play, hand the phone to anyone. Guess out loud, then tap
+          “Guessed it!” or “Reveal word”. Play as long as you like. The timer is optional.
         </li>
         <li>
           <b>Add players.</b> Tap QR to invite up to eight people. New arrivals watch until the next game. The
           host can start it early from QR. Everyone starts over with zero points.
         </li>
         <li>
-          <b>Kids mode</b> adds pictures and speech on this device. Tap a picture to make it bigger or a
+          <b>Kids mode</b> adds pictures and speech on this device. Tap a picture icon for a clue or a
           speaker to hear the word. Use headphones to keep words secret.
         </li>
         <li>
-          <b>Choose in secret.</b> Each player draws once per round. Pick one of three words to start a
-          60-second turn.
+          <b>Choose in secret.</b> Pick one of three words. In scored games, each player draws once per
+          round. Set the timer in seconds before you start.
         </li>
         <li>
           <b>Draw a clue.</b> Use pictures, no letters or numbers. Share the drawing on TV or show your phone
@@ -61,10 +78,6 @@ export function Help({ close }: { close: () => void }) {
           answer on your own phone.
         </li>
       </ol>
-      <div className="tip">
-        A correct guess earns 100 points plus the seconds left. The artist gets 50. Time’s up? Both get zero.
-        Highest score wins!
-      </div>
     </Modal>
   )
 }
@@ -106,7 +119,7 @@ export function TV({ close, watch }: { close: () => void; watch: () => void }) {
   return (
     <Modal title="Cast to TV" close={close}>
       <p>
-        The TV shows the drawing, timer and scores. In a room, it also shows a QR invite. Your word stays
+        The TV shows the drawing{!game?.fun && ', timer and scores'}. In a room, it also shows a QR invite. Your word stays
         hidden until the turn ends.
       </p>
       {active ? (

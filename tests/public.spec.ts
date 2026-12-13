@@ -19,14 +19,22 @@ const press = (page: Page, name: string) => page.getByRole('button', { name, exa
 
 async function enterPublic(page: Page, nickname: string) {
   await page.locator('label[for=public]').click()
+  await expect(page.getByRole('button', { name: 'Create public game' })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Join public game' })).toHaveCount(1)
   await page.getByPlaceholder('Enter a nickname').fill(nickname)
 }
 
-async function expectEmptyLobby(page: Page) {
+async function joinAndWait(page: Page) {
   await press(page, 'Join public game')
-  // PeerJS must finish probing all waiting slots before declaring the lobby empty.
-  await expect(page.getByRole('alert')).toContainText('No public games are open', { timeout: 15_000 })
-  await expect(page.getByRole('button', { name: 'Join public game' })).toBeEnabled()
+  await expect(page.getByText('Waiting for another player…')).toBeVisible({ timeout: 15_000 })
+}
+
+async function oneHardRound(page: Page, nickname: string) {
+  await enterPublic(page, nickname)
+  await page.locator('label[for=hard]').click()
+  await page.locator('#seconds').fill('150')
+  await press(page, 'Fewer rounds')
+  await press(page, 'Fewer rounds')
 }
 
 test('a public search ignores a private host and leaves its code usable', async ({
@@ -41,9 +49,10 @@ test('a public search ignores a private host and leaves its code usable', async 
     await press(page, 'Create room')
     const code = await page.locator('.room-code').innerText()
     await enterPublic(guest, 'Fern')
-    await expectEmptyLobby(guest)
+    await joinAndWait(guest)
     await expect(page.locator('.room-code')).toHaveText(code)
-    await guest.locator('label[for=private]').click()
+    await press(guest, 'Leave game')
+    await guest.getByText('2–8 phones', { exact: true }).click()
     await press(guest, 'Join with a code')
     await guest.getByPlaceholder('Enter your name').fill('Fern')
     await guest.getByLabel('Room code').fill(code)
@@ -52,6 +61,54 @@ test('a public search ignores a private host and leaves its code usable', async 
     await expect(page.locator('.scores li > span')).toHaveText(['Ash', 'Fern'])
   } finally {
     await guest.close()
+  }
+})
+
+test('difficulty, rounds and turn length must each match a waiting game', async ({ page, browser, baseURL }) => {
+  test.setTimeout(60_000)
+  const [level, rounds, time] = await Promise.all(
+    Array.from({ length: 3 }, () => browser.newPage({ ...phone, baseURL })),
+  )
+  const players = [page, level, rounds, time]
+  try {
+    await Promise.all(players.map(setup))
+    await Promise.all(players.map((p, i) => enterPublic(p, ['Fern', 'Rose', 'Ivy', 'Lily'][i])))
+    await joinAndWait(page)
+    await level.locator('label[for=medium]').click()
+    await press(rounds, 'More rounds')
+    await time.locator('#seconds').fill('61')
+    await Promise.all([level, rounds, time].map(joinAndWait))
+    await expect(page.getByText('Waiting for another player…')).toBeVisible()
+    await Promise.all(players.map((p) => press(p, 'Leave game')))
+  } finally {
+    await Promise.all([level, rounds, time].map((p) => p.close()))
+  }
+})
+
+test('simultaneous public joins make one game even with different Kids preferences', async ({
+  page,
+  browser,
+  baseURL,
+}) => {
+  test.setTimeout(45_000)
+  const other = await browser.newPage({ ...phone, baseURL })
+  try {
+    await Promise.all([setup(page), setup(other)])
+    await Promise.all([enterPublic(page, 'Leaf'), enterPublic(other, 'Snow')])
+    await page.locator('label[for=kids]').click()
+    await expect(page.locator('#kids')).toBeChecked()
+    await expect(other.locator('#kids')).not.toBeChecked()
+    await Promise.all([page, other].map((p) => press(p, 'Join public game')))
+    const names = page.locator('.scores li > span')
+    await expect(names).toHaveCount(2, { timeout: 20_000 })
+    const order = await names.allTextContents()
+    expect([...order].sort()).toEqual(['Leaf', 'Snow'])
+    await expect(other.locator('.scores li > span')).toHaveText(order)
+    const [artist, guesser] = order[0] === 'Leaf' ? [page, other] : [other, page]
+    await expect(artist.locator('#kids')).toBeChecked({ checked: artist === page })
+    await expect(guesser.getByText(order[0] + ' is picking a word…')).toBeVisible()
+  } finally {
+    await other.close()
   }
 })
 
@@ -64,6 +121,7 @@ async function solveTurn(artist: Page, guesser: Page, player: string) {
   await choices.first().click()
   await expect(guesser.locator('#guess')).toBeVisible()
   await expect(guesser.locator('.secret')).toHaveCount(0)
+  for (const view of [artist, guesser]) await expect(view.getByRole('timer')).toHaveText(/^2:[0-3]\d$/)
   await press(artist, 'Red')
   await artist.getByRole('button', { name: 'Drawing area' }).tap()
   await expect
@@ -83,7 +141,7 @@ async function solveTurn(artist: Page, guesser: Page, player: string) {
   }
 }
 
-test('public games use the host settings and stop matching once play begins', async ({
+test('matching public games use custom settings and stop matching once play begins', async ({
   page: host,
   browser,
   baseURL,
@@ -93,21 +151,15 @@ test('public games use the host settings and stop matching once play begins', as
   const other = await browser.newPage({ ...phone, baseURL })
   try {
     await Promise.all([setup(host), setup(guest), setup(other)])
-    await enterPublic(host, 'Oak')
-    await host.locator('label[for=hard]').click()
-    await press(host, 'Fewer rounds')
-    await press(host, 'Fewer rounds')
-    await press(host, 'Create public game')
-    await expect(host.getByText('Waiting for another player…')).toBeVisible()
-    await enterPublic(guest, 'Pine')
+    await Promise.all([oneHardRound(host, 'Oak'), oneHardRound(guest, 'Pine'), oneHardRound(other, 'Maple')])
+    await joinAndWait(host)
     await press(guest, 'Join public game')
     await expect(guest.getByText('Oak is picking a word…')).toBeVisible({ timeout: 15_000 })
     for (const view of [host, guest]) {
       await expect(view.locator('.round-tag')).toContainText(/Round 1 of 1.*hard/i)
       await expect(view.locator('.scores li > span')).toHaveText(['Oak', 'Pine'])
     }
-    await enterPublic(other, 'Maple')
-    await expectEmptyLobby(other)
+    await joinAndWait(other)
     await expect(host.locator('.next-game')).toHaveCount(0)
     await solveTurn(host, guest, 'Pine')
     await press(host, 'Next turn')

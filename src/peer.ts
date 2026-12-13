@@ -5,7 +5,9 @@ import {
   applyAction,
   createGame,
   dropPlayer,
+  isFunDisplay,
   MAX_PLAYERS,
+  TURN_SECONDS,
   publicGame,
   queuePlayer,
   validateName,
@@ -38,7 +40,8 @@ function random(length: number) {
 function hostFor(request: Join): Host | null {
   if (request.type === 'create' || request.type === 'mirror') {
     if (request.type === 'create') {
-      const error = validateName(request.name) || validateOptions(request.difficulty, request.rounds)
+      const error =
+        validateName(request.name) || validateOptions(request.difficulty, request.rounds, request.turnSeconds)
       if (error) throw new RangeError(error)
     }
     return {
@@ -94,7 +97,7 @@ function scores(data: number[], count: number) {
   return Array.isArray(data) && data.length === count && data.every((v) => Number.isSafeInteger(v) && v >= 0)
 }
 
-function validResponse(data: Response) {
+function validResponse(data: Response, watching = false) {
   switch (data?.type) {
     case 'state': {
       const { game, now, strokes } = data
@@ -106,12 +109,24 @@ function validResponse(data: Response) {
       if (data.invite !== undefined && !/^[A-Z2-9]{5}$/.test(data.invite)) return false
       if (!Number.isFinite(now) || !Array.isArray(strokes) || strokes.length > 3000 || !strokes.every(stroke))
         return false
+      if (game?.fun !== undefined) {
+        return (
+          watching &&
+          data.seat === undefined &&
+          data.invite === undefined &&
+          isFunDisplay(game) &&
+          game.deck === undefined &&
+          Array.isArray(game.choices) &&
+          game.choices.length === 0 &&
+          (game.phase === 'result' || game.word === '')
+        )
+      }
       return (
         game === null ||
         (game &&
           !validateNames(game.names) &&
           (!game.queue || (Array.isArray(game.queue) && !validateNames([...game.names, ...game.queue]))) &&
-          !validateOptions(game.difficulty, game.rounds) &&
+          !validateOptions(game.difficulty, game.rounds, game.turnSeconds) &&
           scores(game.scores, game.names.length) &&
           scores(game.earned, game.names.length) &&
           Number.isInteger(game.turn) &&
@@ -230,7 +245,7 @@ function startRoom(host: Host, receive: Receiver, matched: () => void) {
   }
 
   function restart(game: Game, names = [...game.names, ...(game.queue ?? [])]) {
-    host.game = createGame(names, game.difficulty, game.rounds)
+    host.game = createGame(names, game.difficulty, game.rounds, game.turnSeconds)
     host.strokes.length = coordinates = 0
   }
   function depart(game: Game, index: number) {
@@ -294,6 +309,8 @@ function startRoom(host: Host, receive: Receiver, matched: () => void) {
       return
     }
     if (mirror && !from && message.type === 'publish') {
+      if (message.game?.fun !== undefined && (message.invite !== undefined || !isFunDisplay(message.game)))
+        return
       host.game = message.game && publicGame(message.game, 'tv')
       host.invite = message.invite
       host.strokes = structuredClone(message.strokes)
@@ -301,7 +318,7 @@ function startRoom(host: Host, receive: Receiver, matched: () => void) {
       return sync()
     }
     const game = host.game
-    if (!game || index >= game.names.length) return
+    if (!game || (index >= game.names.length && !(mirror && game.fun))) return
     const artist = mirror || game.turn % game.names.length === index
     if (!mirror && game.phase === 'drawing' && Date.now() >= game.deadline) return expire()
     if (message.type === 'ink' && artist && game.phase === 'drawing') {
@@ -382,11 +399,16 @@ function startRoom(host: Host, receive: Receiver, matched: () => void) {
           (data.type === 'joinPublic' ? isPublic : !isPublic || data.invited === true) &&
           host.setup.type === 'create'
         ) {
-          const { name, difficulty, rounds } = host.setup
+          const { name, difficulty, rounds, turnSeconds } = host.setup
+          if (data.type === 'joinPublic' && (
+            data.difficulty !== difficulty ||
+            data.rounds !== rounds ||
+            data.turnSeconds !== (turnSeconds ?? TURN_SECONDS)
+          )) throw new RangeError('Game settings do not match.')
           if (host.game) {
             if (data.type === 'joinPublic') throw new RangeError('This game has already started.')
             queuePlayer(host.game, data.name)
-          } else host.game = createGame([name, data.name], difficulty, rounds)
+          } else host.game = createGame([name, data.name], difficulty, rounds, turnSeconds)
           role = host.guests.push('guest-' + random(32))
           matched()
         } else if (data.type === 'resume' && host.guests.includes(data.token)) {
@@ -460,7 +482,7 @@ export function openPeer(request: Join, receive: Receiver, lost: () => void) {
   let retry: number | undefined
   let cancelLobby: (() => void) | undefined
   const tried: string[] = []
-  let nameConflict = ''
+  let vacant: ReadonlySet<string> | undefined
   const timeout = window.setTimeout(() => {
     if (request.type === 'resume') disconnected()
     else fail('Couldn’t connect. Check your network and try again.')
@@ -491,16 +513,24 @@ export function openPeer(request: Join, receive: Receiver, lost: () => void) {
 
   function search() {
     if (closed || request.type !== 'joinPublic') return
+    const problem = validateName(request.name) || validateOptions(request.difficulty, request.rounds, request.turnSeconds)
+    if (problem) return fail(problem)
+    vacant = undefined
     const old = peer
     peer = undefined
+    link = undefined
     old?.destroy()
     cancelLobby = findPublic(
-      request.name,
+      request,
       (code) => {
         tried.push(code)
         dial()
       },
-      (message) => fail(nameConflict || message),
+      (slots) => {
+        vacant = slots
+        dial()
+      },
+      fail,
       tried,
     )
   }
@@ -508,7 +538,9 @@ export function openPeer(request: Join, receive: Receiver, lost: () => void) {
   function dial() {
     if (closed) return
     try {
-      const host = hostFor(request)
+      const host = hostFor(request.type === 'joinPublic' && vacant
+        ? { ...request, type: 'create', public: true }
+        : request)
       const code =
         host?.code ??
         (request.type === 'joinPublic'
@@ -539,10 +571,10 @@ export function openPeer(request: Join, receive: Receiver, lost: () => void) {
             room.start()
           }
           if (host.setup.type === 'create' && host.setup.public && !host.game) {
-            cancelLobby = advertise(code, start, (message) => {
+            cancelLobby = advertise(host.setup, code, start, (message) => {
               if (ready || request.type === 'resume') disconnected()
               else fail(message)
-            })
+            }, vacant && { vacant, retry: search })
           } else start()
           return
         }
@@ -608,14 +640,11 @@ export function openPeer(request: Join, receive: Receiver, lost: () => void) {
             ) {
               clearTimeout(timeout)
               ready = true
-            } else if (!validResponse(data) || (!ready && data.type !== 'error')) {
+            } else if (!validResponse(data, request.type === 'watch') || (!ready && data.type !== 'error')) {
               return fail('Invalid room data.')
             }
             if (data.type === 'error' && data.fatal) {
-              if (!ready && request.type === 'joinPublic') {
-                if (data.message === 'Choose two different names.') nameConflict = data.message
-                return search()
-              }
+              if (!ready && request.type === 'joinPublic') return search()
               return fail(data.message)
             }
             receive(data)
@@ -624,9 +653,11 @@ export function openPeer(request: Join, receive: Receiver, lost: () => void) {
           }
         })
         channel.on('error', () => {
+          if (current() && !ready && request.type === 'joinPublic') return search()
           if (current()) disconnected()
         })
         channel.on('close', () => {
+          if (current() && !ready && request.type === 'joinPublic') return search()
           if (current()) disconnected()
         })
       })

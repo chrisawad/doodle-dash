@@ -101,46 +101,102 @@
       }
       #prompt { padding: 1em; font-size: 1.6rem; text-wrap: balance }
       h1, p, dl, dd, figure { margin: 0 }
-      aside { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1.35vmin }
-      h1 img { display: block; width: 100%; height: 7.2vmin; object-fit: contain }
+      aside { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1.55vmin }
+      h1 img { display: block; width: 100%; height: auto }
       #round:empty { display: none }
+      #round { display: flex; gap: 1.3vmin; align-items: center; justify-content: center; font-size: 2.95vmin }
+      #round::before, #round::after {
+        content: '';
+        background: var(--ink);
+        width: 5vmin;
+        height: .42vmin;
+        border-radius: 2vmin;
+        box-shadow: 0 .8vmin #fc7591;
+        transform: rotate(-6deg);
+      }
+      #round::after { transform: rotate(6deg) }
       .card { padding: 1vmin; border-width: .4vmin; box-shadow: .25vmin .4vmin var(--ink) }
-      #turn { background: #ffda48 }
-      #clock { font-size: 6.2vmin; font-variant-numeric: tabular-nums }
-      #answer { font-size: 3.2vmin }
-      #turn.urgent { background: #ff92a9 }
-      dl:not([hidden]) { display: grid; gap: 1.3vmin }
-      dl .card { background: #91e5ca; min-width: 0; padding: 1vmin 1.4vmin }
-      dl .artist { background: #c5adff }
-      dl .champion { background: #ffda48 }
-      .champion dt::before { content: '★ '; color: #543370 }
-      dt { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
-      dd { font-size: .9em; white-space: nowrap; font-variant-numeric: tabular-nums }
-      dl.compact { gap: .65vmin; font-size: 2.4vmin }
-      .compact .card {
+      #turn {
+        background-color: #ffda48;
+        background-image: repeating-linear-gradient(-50deg, #ffffff22 0 1.4vmin, transparent 1.4vmin 3vmin);
+        padding: 1.2vmin 2vmin;
+      }
+      #turn.urgent { background-color: #ff92a9 }
+      #status { font-size: 3.25vmin }
+      #clock { font-size: 6.2vmin; line-height: 1.1; font-variant-numeric: tabular-nums; letter-spacing: -.04em }
+      #answer:not(:empty) { font-size: 4.5vmin; margin-block: .6vmin; text-transform: capitalize }
+      #watch, #track { display: none }
+      .timed #watch { display: flex; gap: 1.4vmin; align-items: center; justify-content: center }
+      #watch svg { width: 5.4vmin; height: 5.4vmin; transform: rotate(-10deg) }
+      .timed #track {
+        display: block;
+        margin: .9vmin 0 .2vmin;
+        height: 1.05vmin;
+        background: #fff9eb;
+        border: .32vmin solid var(--ink);
+        border-radius: 2vmin;
+        overflow: hidden;
+      }
+      #time-left { display: block; height: 100%; background: #8653ec; transform-origin: left }
+      .urgent #time-left { background: #d52e4a }
+      #fun-tip:not([hidden]) { display: grid; justify-items: center; gap: 1.2vmin; margin-top: 2vmin }
+      #cue { background: #bda5ff; transform: rotate(-3deg); padding: 1.6vmin 2.8vmin }
+      #cue::after {
+        content: ''; position: absolute; left: 22%; bottom: -1.4vmin;
+        width: 2.4vmin; height: 2.4vmin; transform: rotate(45deg);
+        border-right: .55vmin solid; border-bottom: .55vmin solid; background: inherit;
+      }
+      #fun-tip img { width: 52%; transform: rotate(7deg); margin-top: 1.4vmin }
+      dl:not([hidden]) { display: grid; gap: 1.2vmin }
+      dl .card {
+        --size: 6.4vmin;
         display: flex;
         align-items: center;
         justify-content: space-between;
-        gap: .6vmin;
-        padding: .4vmin 1vmin;
-        border-width: .28vmin;
+        gap: 1vmin;
+        background: #d8faec;
+        padding: .85vmin 1.3vmin;
+        border-radius: 2.1vmin;
+        min-width: 0;
+      }
+      dl .artist { background: #e1d6ff }
+      dl .champion { background: #ffda48 }
+      dt {
+        text-align: left; position: relative;
+        overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+        line-height: var(--size); padding-left: calc(var(--size) + 1vmin);
+      }
+      dt svg { position: absolute; left: 0; top: 0; width: var(--size); height: var(--size) }
+      dd { display: flex; align-items: center; gap: 1.3vmin; font-size: .92em; white-space: nowrap; font-variant-numeric: tabular-nums }
+      .role { font-size: .8em; color: #175443; background: #91e5ca; border-radius: 2vmin; padding: .55vmin 1vmin }
+      .artist .role { color: #452580; background: #c2a7ff }
+      .champion .role { color: var(--ink); background: transparent; font-size: 1.1em }
+      .role:empty { display: none }
+      dl.compact { gap: .62vmin; font-size: 2.36vmin }
+      .compact .card {
+        --size: 2.95vmin;
+        padding: .08vmin 1vmin;
+        border-width: .25vmin;
         border-radius: 1.4vmin;
-        box-shadow: .15vmin .24vmin var(--ink);
+        box-shadow: .12vmin .2vmin var(--ink);
       }
-      #invite {
-        font: inherit;
-        color: inherit;
-        cursor: zoom-in;
-      }
+      .compact .role { padding: .18vmin .75vmin }
+      #invite { font: inherit; color: inherit; cursor: zoom-in; border-radius: 2.2vmin }
       #invite:not([hidden]) {
         display: flex;
         justify-content: space-evenly;
         align-items: center;
         gap: 1vmin;
-        padding: .6vmin;
+        padding: .65vmin;
       }
-      #qr { width: min(58%, 23vmin); height: auto; image-rendering: pixelated }
-      #code { display: block; font-size: .88em; margin-top: .35em; letter-spacing: .07em }
+      #qr { width: min(54%, 23vmin); height: auto; image-rendering: pixelated }
+      #invite .arrow { display: block; margin: 0 auto .65vmin; width: 7vmin; height: 3vmin }
+      #invite.waiting .arrow, #invite[aria-pressed="true"] .arrow { display: none }
+      #invite > span { font-size: .91em }
+      #code {
+        display: block; font-size: 1.08em; margin-top: .35em; letter-spacing: .09em;
+        border: .3vmin solid; border-radius: 1.25vmin; background: #ffdf55; padding: .45vmin .85vmin;
+      }
       #zoom-hint { display: none; font-size: .72em; margin-top: .6em; color: #514184 }
       @media (any-pointer: coarse) { #zoom-hint { display: block } }
       #invite.waiting { flex-direction: column; padding: 2vmin }
@@ -165,9 +221,27 @@
       #invite[aria-pressed="true"] #zoom-hint { display: block }
     </style>
     <script defer src="https://www.gstatic.com/cast/sdk/libs/caf_receiver/v3/cast_receiver_framework.js"></script>
-    <script defer src="./receiver.js?v=2"></script>
+    <script defer src="./receiver.js?v=3"></script>
   </head>
   <body>
+    <svg xmlns="http://www.w3.org/2000/svg" width="0" height="0" style="position:absolute" aria-hidden="true">
+      <defs>
+        <symbol id="buddy" viewBox="0 0 48 48">
+          <g stroke="#202031" stroke-width="2.7" stroke-linecap="round" stroke-linejoin="round" fill="none">
+            <path fill="currentColor" d="M6 31Q3 22 8 15Q13 6 23 7C34 5 44 14 43 26Q42 44 24 43Q10 43 6 31Z"/>
+            <path d="M24 7C17-1 14 5 20 6Q24 8 28 2M17 23v2m13-2v2M19 31q5 5 10 0"/>
+            <path d="M11 29h3m20 0h3" stroke="#fa6375" stroke-width="3.2"/>
+          </g>
+        </symbol>
+        <symbol id="cat" viewBox="0 0 48 48">
+          <g stroke="#202031" stroke-width="2.7" stroke-linecap="round" stroke-linejoin="round" fill="none">
+            <path fill="currentColor" d="M5 25L7 10Q8 4 12 7L20 13Q25 12 30 13L38 7Q42 4 42 10L44 27C46 48 2 48 5 25Z"/>
+            <path d="M17 24v1m15-1v1M20 30Q22 34 24.5 30Q27 34 29 30"/>
+            <path d="M11 29h3m20 0h3" stroke="#fa6375" stroke-width="3.2"/>
+          </g>
+        </symbol>
+      </defs>
+    </svg>
     <main>
       <section aria-label="Drawing">
         <p id="prompt" role="status">Waiting for the players…</p>
@@ -183,13 +257,30 @@
         <p id="round"></p>
         <div class="card" id="turn" hidden>
           <p id="status"></p>
-          <p id="clock" role="timer"></p>
+          <div id="watch">
+            <svg aria-hidden="true" viewBox="0 0 48 48" fill="none" stroke="#202031" stroke-width="3.5" stroke-linecap="round">
+              <path d="M19 3h10M24 4v6M40 10l-4 4"/>
+              <circle cx="24" cy="27" r="18" fill="#fffcef"/>
+              <path d="M24 15v12l9 4" stroke="#e33964"/>
+              <circle cx="24" cy="27" r="1.3"/>
+            </svg>
+            <p id="clock" role="timer" hidden></p>
+          </div>
+          <div id="track" aria-hidden="true"><span id="time-left"></span></div>
           <p id="answer" role="status"></p>
+        </div>
+        <div id="fun-tip" hidden>
+          <p class="card" id="cue"></p>
+          <img src="./ghost.svg" alt="">
         </div>
         <dl aria-label="Scoreboard" hidden></dl>
         <button class="card" type="button" id="invite" aria-pressed="false" hidden>
           <img id="qr" alt="QR code to join the game" width="256" height="256">
-          <span>Scan to join<strong id="code"></strong><span id="zoom-hint" aria-hidden="true">Tap to enlarge</span></span>
+          <span>
+            <svg class="arrow" aria-hidden="true" viewBox="0 0 82 34" fill="none" stroke="#202031" stroke-linecap="round" stroke-linejoin="round" stroke-width="4">
+              <path d="M77 4Q62 32 5 19M19 6 4 19l14 12"/>
+            </svg>
+            Scan to join<strong id="code"></strong><span id="zoom-hint" aria-hidden="true">Tap to enlarge</span></span>
         </button>
       </aside>
     </main>

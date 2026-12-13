@@ -3,10 +3,11 @@ import { once, on } from 'node:events'
 import test, { type TestContext } from 'node:test'
 import { WebSocket } from 'ws'
 import { createServer } from '../server/index.ts'
-import { applyAction, createGame, TURN_SECONDS } from '../src/game.ts'
+import { applyAction, createFunGame, createGame, TURN_SECONDS } from '../src/game.ts'
 import type { Join, Request, Response, Stroke } from '../src/protocol.ts'
 
 const options = { type: 'create', name: 'Ada', rounds: 1, difficulty: 'medium' } as const
+const publicOptions = { ...options, type: 'joinPublic', turnSeconds: TURN_SECONDS } as const
 const line: Stroke = { color: '#ff0099', width: 8, points: [5, 9] }
 
 async function setup(t: TestContext) {
@@ -57,18 +58,17 @@ test('public matchmaking skips private games, TV mirrors, conflicting names and 
   assert.equal(privateRoom.public, undefined)
   const mirror = await connect({ type: 'mirror' })
   const screen = await mirror.receive('welcome')
-  const nobody = await connect({ type: 'joinPublic', name: 'Pat' })
-  assert.match((await nobody.receive('error')).message, /No public games/)
-
-  const first = await connect({ ...options, public: true })
+  const first = await connect(publicOptions)
   const room = await first.receive('welcome')
   assert.equal(room.role, 0)
   assert.equal(room.public, true)
+  assert.notEqual(room.code, privateRoom.code)
+  assert.notEqual(room.code, screen.code)
   assert.equal(await first.state(), null)
-  const duplicate = await connect({ type: 'joinPublic', name: ' ADA ' })
-  assert.match((await duplicate.receive('error')).message, /different names/)
-  const second = await connect({ ...options, public: true, name: 'Sam', rounds: 7, difficulty: 'hard' })
+  const second = await connect({ ...publicOptions, name: ' ADA ' })
   const other = await second.receive('welcome')
+  assert.equal(other.role, 0)
+  assert.notEqual(other.code, room.code)
   assert.equal(await second.state(), null)
 
   // Bare codes do not join public games, open a viewer or start a video stream.
@@ -82,41 +82,81 @@ test('public matchmaking skips private games, TV mirrors, conflicting names and 
   })
   assert.equal(video.status, 404)
 
-  const guest = await connect({ type: 'joinPublic', name: 'Ada' })
+  const player = await connect({ ...publicOptions, name: 'Pat' })
+  assert.equal((await player.receive('welcome')).code, room.code)
+  assert.deepEqual((await first.state()).names, ['Ada', 'Pat'])
+  const guest = await connect({ ...publicOptions, name: 'Sam' })
   const seat = await guest.receive('welcome')
   assert.equal(seat.code, other.code)
   assert.equal(seat.public, true)
   assert.equal(seat.role, 1)
   const game = await guest.state()
-  assert.deepEqual(game.names, ['Sam', 'Ada'])
-  assert.equal(game.rounds, 7)
-  assert.equal(game.difficulty, 'hard')
+  assert.deepEqual(game.names, ['ADA', 'Sam'])
   assert.deepEqual(await second.state(), game)
 
-  const player = await connect({ type: 'joinPublic', name: 'Pat' })
-  assert.equal((await player.receive('welcome')).code, room.code)
-  assert.deepEqual((await first.state()).names, ['Ada', 'Pat'])
-  const extra = await connect({ type: 'joinPublic', name: 'Lin' })
-  assert.match((await extra.receive('error')).message, /No public games/)
+  const extra = await connect({ ...publicOptions, name: 'Lin' })
+  assert.equal((await extra.receive('welcome')).role, 0)
+  assert.equal(await extra.state(), null)
   const invited = await connect({ type: 'join', code: privateRoom.code, name: 'Lin' })
   assert.equal((await invited.receive('welcome')).role, 1)
   const tv = await connect({ type: 'watch', code: screen.code })
   assert.equal((await tv.receive('welcome')).role, 'tv')
 })
 
+test('public matchmaking pairs only identical difficulty, rounds and timer settings', async (t) => {
+  const connect = await setup(t)
+  const settings = [
+    { ...options, public: true }, // Existing hosts without a timer use 60 seconds.
+    { ...publicOptions, name: 'Pat', difficulty: 'hard' },
+    { ...publicOptions, name: 'Sam', rounds: 7 },
+    { ...publicOptions, name: 'Lin', turnSeconds: 150 },
+  ] as const
+  const codes = new Map<string, string>()
+  for (const request of settings) {
+    const host = await connect(request)
+    const room = await host.receive('welcome')
+    assert.equal(room.role, 0)
+    assert.equal(await host.state(), null)
+    codes.set(request.name, room.code)
+  }
+  for (const request of [...settings].reverse()) {
+    const { difficulty, rounds } = request
+    const turnSeconds = 'turnSeconds' in request ? request.turnSeconds : TURN_SECONDS
+    const guest = await connect({ type: 'joinPublic', name: 'Jo', difficulty, rounds, turnSeconds })
+    const seat = await guest.receive('welcome')
+    assert.equal(seat.code, codes.get(request.name))
+    assert.equal(seat.role, 1)
+    const game = await guest.state()
+    assert.deepEqual(game.names, [request.name, 'Jo'])
+    assert.equal(game.difficulty, difficulty)
+    assert.equal(game.rounds, rounds)
+    assert.equal(game.turnSeconds, turnSeconds)
+  }
+})
+
+test('invalid public settings cannot start a waiting room', async (t) => {
+  const connect = await setup(t)
+  for (const invalid of [{ name: '  ' }, { rounds: 0 }, { turnSeconds: 0 }, { turnSeconds: 3601 }]) {
+    const player = await connect({ ...publicOptions, ...invalid })
+    assert.equal((await player.receive('error')).fatal, true)
+  }
+})
+
 test('public seats survive sleep and stale connections but close on explicit leave', async (t) => {
   t.mock.timers.enable({ apis: ['Date', 'setInterval'], now: Date.now() })
   const connect = await setup(t)
-  const host = await connect({ ...options, public: true })
+  const host = await connect(publicOptions)
   const { code, token } = await host.receive('welcome')
   host.socket.close()
   await once(host.socket, 'close')
-  const away = await connect({ type: 'joinPublic', name: 'Pat' })
-  assert.match((await away.receive('error')).message, /No public games/)
+  const away = await connect({ ...publicOptions, name: 'Pat' })
+  assert.equal((await away.receive('welcome')).role, 0)
+  away.send({ type: 'leave' })
+  await once(away.socket, 'close')
   const returned = await connect({ type: 'resume', code, token })
   assert.equal((await returned.receive('welcome')).public, true)
   assert.equal(await returned.state(), null)
-  const guest = await connect({ type: 'joinPublic', name: 'Pat' })
+  const guest = await connect({ ...publicOptions, name: 'Pat' })
   const guestToken = (await guest.receive('welcome')).token
   const game = await guest.state()
   assert.deepEqual(await returned.state(), game)
@@ -130,8 +170,9 @@ test('public seats survive sleep and stale connections but close on explicit lea
   const awake = await connect({ type: 'resume', code, token })
   assert.equal((await awake.receive('welcome')).role, 0)
   assert.deepEqual(await awake.state(), game)
-  const third = await connect({ type: 'joinPublic', name: 'Lin' })
-  assert.match((await third.receive('error')).message, /No public games/)
+  const third = await connect({ ...publicOptions, name: 'Lin' })
+  assert.equal((await third.receive('welcome')).role, 0)
+  assert.equal(await third.state(), null)
   const resume = { type: 'resume', code, token: guestToken } as const
   const old = await connect(resume)
   assert.equal((await old.receive('welcome')).public, true)
@@ -206,7 +247,7 @@ test('late private joins wait for a fresh game and can score from the third seat
 
 test('public QR invitations support queue changes and host handoff without exposing the game to TV', async (t) => {
   const connect = await setup(t)
-  const host = await connect({ ...options, public: true })
+  const host = await connect({ ...options, public: true, turnSeconds: 125 })
   const { code, token } = await host.receive('welcome')
   const invite = (name: string) => connect({ type: 'join', code, name, invited: true })
   const second = await invite('Lin')
@@ -238,6 +279,7 @@ test('public QR invitations support queue changes and host handoff without expos
   assert.equal(next.seat, 1)
   assert.deepEqual(next.game?.names, ['Lin', 'Sam'])
   assert.deepEqual(next.game?.scores, [0, 0])
+  assert.equal(next.game?.turnSeconds, 125)
   const former = await connect({ type: 'resume', code, token })
   assert.equal((await former.receive('error')).fatal, true)
   const resumed = await connect({ type: 'resume', code, token: guest.token })
@@ -249,17 +291,25 @@ test('public QR invitations support queue changes and host handoff without expos
   resumed.send({ type: 'replay' })
   const game = await resumed.state()
   assert.deepEqual(game.names, ['Lin', 'Sam', 'Jo'])
+  assert.equal(game.turnSeconds, 125)
   const mirror = await connect({ type: 'mirror' })
   const tvCode = (await mirror.receive('welcome')).code
   await mirror.state()
   const tv = await connect({ type: 'watch', code: tvCode })
   await tv.receive('welcome')
   await tv.state()
-  mirror.send({ type: 'publish', game, strokes: [], invite: code })
+  resumed.send({ type: 'action', action: { type: 'ready' } })
+  await resumed.state()
+  resumed.send({ type: 'action', action: { type: 'pick', index: 0 } })
+  const turn = await resumed.receive('state')
+  mirror.send({ type: 'publish', game: turn.game, now: turn.now, strokes: [], invite: code })
   const screen = await tv.receive('state')
   assert.equal(screen.invite, code)
   assert.equal(screen.seat, undefined)
   assert.deepEqual(screen.game?.names, game.names)
+  assert.equal(screen.game?.word, '')
+  assert.equal(screen.game?.turnSeconds, 125)
+  assert(screen.game && screen.game.deadline - screen.now > 120_000)
   mirror.send({ type: 'publish', game: null, strokes: [] })
   assert.equal((await tv.receive('state')).invite, undefined)
 })
@@ -347,6 +397,29 @@ test('direct play keeps prompts private, restores drawings and rotates players',
   assert.deepEqual((await host.state()).scores, [0, 0])
 })
 
+test('the host sets the private room timer and both phones receive the same deadline', async (t) => {
+  const connect = await setup(t)
+  const invalid = await connect({ ...options, turnSeconds: 0 })
+  assert.equal((await invalid.receive('error')).fatal, true)
+  const host = await connect({ ...options, turnSeconds: 90 })
+  const { code } = await host.receive('welcome')
+  await host.state()
+  const guest = await connect({ type: 'join', code, name: 'Lin' })
+  await guest.receive('welcome')
+  assert.equal((await guest.state()).turnSeconds, 90)
+  await host.state()
+  host.send({ type: 'action', action: { type: 'ready' } })
+  await host.state()
+  await guest.state()
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: Date.now() })
+  host.send({ type: 'action', action: { type: 'pick', index: 0 } })
+  const deadline = (await host.state()).deadline
+  assert.equal(deadline, Date.now() + 90_000)
+  assert.equal((await guest.state()).deadline, deadline)
+  t.mock.timers.tick(90_000)
+  assert.equal((await guest.state()).phase, 'result')
+})
+
 test('the server ends an unanswered turn without a client timeout request', async (t) => {
   const connect = await setup(t)
   const host = await connect(options)
@@ -375,12 +448,14 @@ test('the shared phone sends filtered snapshots and live updates to its TV', asy
   await tv.receive('welcome')
   assert.equal(await tv.state(), null)
   const game = createGame(['Ada', 'Lin'], 'easy')
+  delete game.turnSeconds // A phone running the previous release still uses one minute.
   applyAction(game, { type: 'ready' })
   applyAction(game, { type: 'pick', index: 0 }, 100)
   phone.send({ type: 'publish', game, strokes: [line], now: 100 })
   const state = await tv.receive('state')
   assert.equal(state.game?.word, '')
   assert.equal(state.game?.deck, undefined)
+  assert.equal(state.game?.turnSeconds, TURN_SECONDS)
   assert.deepEqual(state.strokes, [line])
   assert(state.game && state.game.deadline - state.now > 59_000)
   phone.send({ type: 'ink', ink: { type: 'undo' } })
@@ -389,6 +464,83 @@ test('the shared phone sends filtered snapshots and live updates to its TV', asy
   assert.equal((await tv.receive('error')).fatal, true)
   const expired = await connect({ type: 'watch', code })
   assert.equal((await expired.receive('error')).fatal, true)
+})
+
+test('Just for fun mirrors private, untimed turns and live ink without creating player seats', async (t) => {
+  const connect = await setup(t)
+  const phone = await connect({ type: 'mirror' })
+  const { code } = await phone.receive('welcome')
+  await phone.state()
+  const tv = await connect({ type: 'watch', code })
+  assert.equal((await tv.receive('welcome')).role, 'tv')
+  await tv.state()
+  const game = createFunGame('easy')
+  game.turn = 100
+  assert(applyAction(game, { type: 'ready' }))
+  phone.send({ type: 'publish', game, strokes: [] })
+  const choice = await tv.receive('state')
+  assert.equal(choice.seat, undefined)
+  assert.equal(choice.invite, undefined)
+  assert.equal(choice.game?.fun, true)
+  assert.deepEqual(choice.game?.names, [])
+  assert.deepEqual(choice.game?.choices, [])
+  assert.equal(choice.game?.deck, undefined)
+  assert(applyAction(game, { type: 'pick', index: 0 }))
+  phone.send({ type: 'publish', game, strokes: [], now: 100 })
+  const drawing = await tv.state()
+  assert.equal(drawing.deadline, 0)
+  assert.equal(drawing.turnSeconds, undefined)
+  assert.equal(drawing.word, '')
+  assert.equal(drawing.turn, 100)
+
+  // Invalid snapshots must not replace the active drawing or create an invitation.
+  for (const packet of [
+    { game, invite: code },
+    { game: { ...game, fun: undefined } },
+    { game: { ...game, queue: ['Pat'] } },
+    { game: { ...createGame(['Ada', 'Lin'], 'easy'), fun: true as const } },
+  ]) {
+    phone.send({ type: 'publish', ...packet, strokes: [] })
+    assert.equal((await phone.receive('error')).fatal, false)
+  }
+  const guest = await connect({ type: 'join', code, name: 'Pat' })
+  assert.equal((await guest.receive('error')).fatal, true)
+  const ink = { type: 'stroke', stroke: line } as const
+  phone.send({ type: 'ink', ink })
+  assert.deepEqual((await tv.receive('ink')).ink, ink)
+  assert(applyAction(game, { type: 'reveal' }))
+  phone.send({ type: 'publish', game, strokes: [line] })
+  const result = await tv.state()
+  assert.equal(result.revealed, true)
+  assert.equal(result.word, game.word)
+  assert.deepEqual(result.scores, [])
+  assert(applyAction(game, { type: 'next' }))
+  phone.send({ type: 'publish', game, strokes: [] })
+  const next = await tv.state()
+  assert.equal(next.turn, 101)
+  assert.equal(next.revealed, undefined)
+  assert.equal(next.word, '')
+})
+
+test('Just for fun mirrors a custom timer longer than a minute without adding scores', async (t) => {
+  const connect = await setup(t)
+  const phone = await connect({ type: 'mirror' })
+  const { code } = await phone.receive('welcome')
+  const tv = await connect({ type: 'watch', code })
+  await tv.receive('welcome')
+  await tv.state()
+  const game = createFunGame('easy', 150)
+  assert(applyAction(game, { type: 'ready' }))
+  assert(applyAction(game, { type: 'pick', index: 0 }, 1000))
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() })
+  phone.send({ type: 'publish', game, strokes: [], now: 6000 })
+  const state = await tv.receive('state')
+  assert(state.game?.fun)
+  assert.equal(state.game.turnSeconds, 150)
+  assert.equal(state.game.deadline - state.now, 145_000)
+  assert.equal(state.game.word, '')
+  assert.deepEqual(state.game.scores, [])
+  assert.deepEqual(state.game.earned, [])
 })
 
 test('only the matching seat token can resume a room, until two hours of inactivity', async (t) => {

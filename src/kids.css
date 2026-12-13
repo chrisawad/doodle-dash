@@ -1,4 +1,4 @@
-.kids-mode {
+.mode-switch {
   cursor: pointer;
   display: flex;
   align-items: center;
@@ -7,13 +7,13 @@
   text-align: start;
   font: 600 1.2rem/1.18 var(--heading);
 }
-.kids-mode small {
+.mode-switch small {
   display: block;
   margin-top: 2px;
   font: 750 0.875rem/1.2 Nunito, sans-serif;
   color: var(--muted);
 }
-.kids-icon {
+.mode-icon {
   font: 2rem/1 sans-serif;
   width: 38px;
   text-align: center;
@@ -27,7 +27,7 @@
   width: 100%;
   aspect-ratio: 1;
 }
-.kids-mode input {
+.mode-switch input {
   appearance: none;
   cursor: pointer;
   display: flex;
@@ -41,23 +41,23 @@
   border-radius: 20px;
   background: #eeedf4;
 }
-.kids-mode input::before {
+.mode-switch input::before {
   content: '';
   inline-size: 21px;
   block-size: 21px;
   border-radius: 50%;
   background: var(--ink);
 }
-.kids-mode input:checked {
+.mode-switch input:checked {
   background: var(--mint);
   justify-content: flex-end;
 }
 @media (forced-colors: active) {
-  .kids-mode input::before {
+  .mode-switch input::before {
     background-color: ButtonText;
   }
 }
-.handoff .kids-mode {
+.handoff .mode-switch {
   width: 100%;
   padding: 8px 12px;
   background: var(--paper);
@@ -128,7 +128,7 @@
   }
 }
 @container panel (max-width:300px) {
-  .kids-icon,
+  .mode-icon,
   .pick-word .lucide {
     display: none;
   }

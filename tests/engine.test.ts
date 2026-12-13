@@ -2,8 +2,10 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
   applyAction,
+  createFunGame,
   createGame,
   dropPlayer,
+  isFunDisplay,
   MAX_PLAYERS,
   publicGame,
   queuePlayer,
@@ -36,6 +38,125 @@ test('names and options are checked before the first turn', () => {
   assert.ok(validateOptions('constructor' as Difficulty, 3))
   for (const rounds of [0, 2.5, 11, NaN]) {
     assert.throws(() => createGame(game.names, 'easy', rounds), RangeError)
+  }
+})
+
+test('custom scored turns allow extra time without extending the first-minute bonus', () => {
+  const names = ['Jo', 'Kai']
+  for (const seconds of [0, -1, 1.5, 3601, NaN, Infinity]) {
+    assert.ok(validateOptions('easy', 1, seconds))
+    assert.throws(() => createGame(names, 'easy', 1, seconds), RangeError)
+  }
+  const game = createGame(names, 'easy', 1, 150)
+  assert.ok(applyAction(game, { type: 'ready' }, start - 10_000))
+  assert.equal(game.deadline, 0)
+  assert.ok(applyAction(game, { type: 'pick', index: 1 }, start))
+  assert.equal(game.deadline, start + 150_000)
+  assert.equal(publicGame(game, 'tv').turnSeconds, 150)
+  assert.ok(applyAction(game, { type: 'solved' }, start + 10_001))
+  assert.deepEqual(game.earned, [50, 150])
+  assert.ok(applyAction(game, { type: 'next' }, start + 20_000))
+  assert.ok(applyAction(game, { type: 'ready' }, start + 21_000))
+  assert.ok(applyAction(game, { type: 'pick', index: 0 }, start + 30_000))
+  assert.equal(game.deadline, start + 180_000)
+  assert.equal(applyAction(game, { type: 'timeout' }, start + 179_999), false)
+  assert.ok(applyAction(game, { type: 'solved' }, start + 180_000))
+  assert.deepEqual(game.earned, [0, 0])
+  assert.deepEqual(game.scores, [50, 150])
+  for (const [seconds, elapsed, points] of [
+    [30, 10, 120], [60, 10, 150], [150, 0, 160], [150, 59, 101], [150, 60, 100], [150, 149, 100],
+  ]) {
+    const match = createGame(names, 'easy', 1, seconds)
+    applyAction(match, { type: 'ready' }, start)
+    applyAction(match, { type: 'pick', index: 0 }, start)
+    assert.ok(applyAction(match, { type: 'guess', text: match.word }, start + elapsed * 1000, 1))
+    assert.deepEqual(match.scores, [50, points])
+  }
+})
+
+test('Just for fun keeps dealing private prompts across three full decks without seats or scores', () => {
+  const game = createFunGame('easy')
+  assert.equal(game.fun, true)
+  assert.equal(game.rounds, 0)
+  assert.equal(game.turnSeconds, undefined)
+  assert.equal(applyAction(game, { type: 'ready' }, start, 0), false)
+  // Three choices per turn exhaust the deck three times, including partial hands.
+  for (let turn = 0; turn <= words.easy.length; turn++) {
+    assert.equal(game.turn, turn)
+    assert.equal(game.phase, 'handoff')
+    assert.equal(game.word, '')
+    assert.equal(game.revealed, undefined)
+    assert.ok(applyAction(game, { type: 'ready' }, start))
+    assert.equal(new Set(game.choices).size, 3)
+    for (const choice of game.choices) assert.ok(words.easy.includes(choice))
+    const choosing = publicGame(game, 'tv')
+    assert.ok(isFunDisplay(choosing))
+    assert.deepEqual(choosing.choices, [])
+    assert.equal('deck' in choosing, false)
+    const word = game.choices[1]
+    assert.ok(applyAction(game, { type: 'pick', index: 1 }, start))
+    assert.equal(game.deadline, 0)
+    assert.equal(game.word, word)
+    assert.equal(publicGame(game, 'tv').word, '')
+    assert.equal(publicGame(game, 0).word, '')
+    assert.equal(applyAction(game, { type: 'timeout' }, start + 86_400_000), false)
+    assert.equal(game.phase, 'drawing')
+    const solved = turn % 2 === 1
+    assert.ok(applyAction(game, { type: solved ? 'solved' : 'reveal' }, start + 86_400_001))
+    assert.equal(game.phase, 'result')
+    assert.equal(game.correct, solved)
+    assert.equal(game.revealed, solved ? undefined : true)
+    assert.equal(publicGame(game, 'tv').word, word)
+    assert.deepEqual(game.names, [])
+    assert.deepEqual(game.scores, [])
+    assert.deepEqual(game.earned, [])
+    assert.ok(applyAction(game, { type: 'next' }))
+  }
+  assert.equal(game.phase, 'handoff')
+})
+
+test('Just for fun accepts whole seconds from one to 3600 and starts each timer on word selection', () => {
+  for (const seconds of [0, -1, 1.5, 3601, NaN, Infinity]) {
+    assert.throws(() => createFunGame('easy', seconds), RangeError)
+  }
+  for (const seconds of [1, 150, 3600]) {
+    const game = createFunGame('easy', seconds)
+    for (const type of ['solved', 'reveal'] as const) {
+      assert.equal(game.turnSeconds, seconds)
+      assert.ok(applyAction(game, { type: 'ready' }, start - 20_000))
+      assert.equal(game.deadline, 0)
+      assert.ok(applyAction(game, { type: 'pick', index: 0 }, start))
+      assert.equal(game.deadline, start + seconds * 1000)
+      const tv = publicGame(game, 'tv')
+      assert.ok(isFunDisplay(tv))
+      assert.equal(tv.deadline, game.deadline)
+      assert.equal(tv.word, '')
+      assert.equal(applyAction(game, { type: 'timeout' }, game.deadline - 1), false)
+      assert.ok(applyAction(game, { type }, game.deadline - 1))
+      assert.equal(game.correct, type === 'solved')
+      assert.equal(game.revealed, type === 'reveal' ? true : undefined)
+      assert.equal(game.deadline, 0)
+      assert.deepEqual(game.scores, [])
+      assert.ok(applyAction(game, { type: 'next' }))
+    }
+  }
+})
+
+test('Just for fun expires at the deadline even when a player taps solve or reveal at that instant', () => {
+  for (const type of ['timeout', 'solved', 'reveal'] as const) {
+    const game = createFunGame('easy', 150)
+    assert.ok(applyAction(game, { type: 'ready' }, start))
+    assert.ok(applyAction(game, { type: 'pick', index: 0 }, start))
+    assert.ok(applyAction(game, { type }, start + 150_000))
+    assert.equal(game.phase, 'result')
+    assert.equal(game.deadline, 0)
+    assert.equal(game.correct, false)
+    assert.equal(game.revealed, undefined)
+    assert.equal(publicGame(game, 'tv').word, game.word)
+    assert.deepEqual(game.earned, [])
+    assert.equal(applyAction(game, { type: 'solved' }, start + 150_001), false)
+    assert.ok(applyAction(game, { type: 'next' }))
+    assert.equal(game.phase, 'handoff')
   }
 })
 

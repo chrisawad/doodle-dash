@@ -1,22 +1,30 @@
 import { Peer } from 'peerjs'
+import { TURN_SECONDS, type Difficulty } from './game.ts'
 
 // Only waiting hosts occupy slots. The player connection uses the room's
 // independent peer, so the slot can be released as soon as a guest joins.
 const slots = 8
 const offline = 'Couldn’t reach the game service. Check your internet connection.'
-const empty = 'No public games are open. Try again or create one.'
 const options = { secure: true, debug: 0 } as const
+type Settings = { difficulty: Difficulty; rounds: number; turnSeconds?: number }
 
-function lobbyId() {
-  // Keep different deployments separate. Ignore invite codes and fragments.
+function lobbyId({ difficulty, rounds, turnSeconds = TURN_SECONDS }: Settings) {
+  // Only matching settings share slots. Kids mode and nicknames never enter discovery.
   const site = location.origin + location.pathname.replace(/\/(index\.html)?$/, '')
   let hash = 2166136261
-  for (const char of site) hash = Math.imul(hash ^ char.charCodeAt(0), 16777619)
-  return 'doodle-dash-lobby-v1-' + (hash >>> 0).toString(36) + '-'
+  for (const char of [site, difficulty, rounds, turnSeconds].join('|'))
+    hash = Math.imul(hash ^ char.charCodeAt(0), 16777619)
+  return 'doodle-dash-lobby-v2-' + (hash >>> 0).toString(36) + '-'
 }
 
-export function advertise(code: string, ready: () => void, failed: (message: string) => void) {
-  const prefix = lobbyId()
+export function advertise(
+  settings: Settings,
+  code: string,
+  ready: () => void,
+  failed: (message: string) => void,
+  race?: { vacant: ReadonlySet<string>; retry: () => void },
+) {
+  const prefix = lobbyId(settings)
   let peer: Peer | undefined
   let stopped = false
   const timer = window.setTimeout(() => fail(offline), 12_000)
@@ -32,9 +40,10 @@ export function advertise(code: string, ready: () => void, failed: (message: str
   }
   function claim(slot: number) {
     if (stopped) return
-    if (slot === slots) return fail('All public game slots are busy. Join a game or try again shortly.')
+    if (slot === slots) return fail('These games are busy. Try another nickname or try again shortly.')
     try {
-      const candidate = new Peer(prefix + slot, options)
+      const id = prefix + slot
+      const candidate = new Peer(id, options)
       peer = candidate
       const active = () => !stopped && candidate === peer
       candidate.on('open', () => {
@@ -55,6 +64,11 @@ export function advertise(code: string, ready: () => void, failed: (message: str
       candidate.on('error', (error) => {
         if (!active()) return
         if (error.type === 'unavailable-id') {
+          // Two phones found the same empty slot. The loser joins the winner.
+          if (race?.vacant.has(id)) {
+            stop()
+            return race.retry()
+          }
           peer = undefined
           candidate.destroy()
           claim(slot + 1)
@@ -74,16 +88,18 @@ export function advertise(code: string, ready: () => void, failed: (message: str
 // Nicknames are exchanged only when joining the actual game. The waiting
 // channel carries just a code, which never grants player or spectator access.
 export function findPublic(
-  _name: string,
+  settings: Settings,
   found: (code: string) => void,
+  empty: (vacant: ReadonlySet<string>) => void,
   failed: (message: string) => void,
   excluded: readonly string[] = [],
 ) {
-  const prefix = lobbyId()
+  const prefix = lobbyId(settings)
   let peer: Peer | undefined
   let stopped = false
   const timers: number[] = []
   const missed = new Set<string>()
+  const vacant = new Set<string>()
   function stop() {
     stopped = true
     for (const timer of timers) clearTimeout(timer)
@@ -94,9 +110,14 @@ export function findPublic(
     stop()
     failed(message)
   }
+  function noMatch() {
+    if (stopped) return
+    stop()
+    empty(vacant)
+  }
   function skip(id: string) {
     missed.add(id)
-    if (missed.size === slots) fail(empty)
+    if (missed.size === slots) noMatch()
   }
   function probe(id: string) {
     if (!peer || stopped) return
@@ -126,14 +147,17 @@ export function findPublic(
         if (error.type === 'peer-unavailable') {
           // Multiple ICE candidates can each trigger an EXPIRE for one slot.
           const id = error.message.split(' ').at(-1)
-          if (id?.startsWith(prefix)) skip(id)
+          if (id?.startsWith(prefix)) {
+            vacant.add(id)
+            skip(id)
+          }
         } else if (error.type !== 'webrtc') fail(offline)
       })
       peer.on('open', () => {
         clearTimeout(timer)
         // Usually slot zero answers before any other channel is needed.
-        for (let i = 0; i < slots; i++) timers.push(window.setTimeout(() => probe(prefix + i), i * 300))
-        timers.push(window.setTimeout(() => fail(empty), 7000))
+        for (let i = 0; i < slots; i++) timers.push(window.setTimeout(() => probe(prefix + i), i * 125))
+        timers.push(window.setTimeout(noMatch, 7000))
       })
     } catch {
       fail(offline)

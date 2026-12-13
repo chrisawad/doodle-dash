@@ -7,8 +7,8 @@ export type Ink =
   | { type: 'undo' }
   | { type: 'clear' }
 export type Join =
-  | { type: 'create'; name: string; difficulty: Difficulty; rounds: number; public?: boolean }
-  | { type: 'joinPublic'; name: string; code?: string }
+  | { type: 'create'; name: string; difficulty: Difficulty; rounds: number; turnSeconds?: number; public?: boolean }
+  | { type: 'joinPublic'; name: string; difficulty: Difficulty; rounds: number; turnSeconds: number; code?: string }
   | { type: 'join'; code: string; name: string; invited?: boolean }
   | { type: 'watch'; code: string }
   | { type: 'mirror' }

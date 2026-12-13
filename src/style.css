@@ -593,6 +593,57 @@
   .visibility #public:checked + label {
     background: var(--pink);
   }
+  .rules #fun:checked + label {
+    background: var(--mint);
+  }
+  .rules #scored:checked + label {
+    background: #fff2b5;
+  }
+  .fun-hint {
+    margin-top: 13px;
+    color: var(--muted);
+    font-size: 0.98rem;
+    text-wrap: pretty;
+  }
+  .duration input {
+    appearance: textfield;
+    -moz-appearance: textfield;
+    inline-size: 72px;
+    min-block-size: 42px;
+    border: 2px solid var(--ink);
+    border-radius: 12px;
+    background: var(--paper);
+    text-align: center;
+    margin-inline: 8px;
+    font: 600 1.28rem/1.1 var(--heading);
+  }
+  .duration input::-webkit-inner-spin-button,
+  .duration input::-webkit-outer-spin-button {
+    -webkit-appearance: none;
+    margin: 0;
+  }
+  .duration label {
+    margin-inline-end: 8px;
+    text-wrap: balance;
+  }
+  .duration .stepper {
+    flex-shrink: 0;
+  }
+  .round-line:not(.duration) output {
+    inline-size: 88px;
+  }
+  @container panel (max-width: 300px) {
+    .duration {
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    .duration .stepper {
+      margin-inline: auto;
+    }
+    .rules label {
+      font-size: 0.9rem;
+    }
+  }
   .public-hint {
     margin-block: -3px 9px;
     color: var(--muted);
@@ -604,22 +655,11 @@
     min-block-size: 52px;
     font: 600 1.35rem/1.15 var(--heading);
   }
-  .public-action:not(.primary) {
-    background: var(--mint);
-  }
-  .public-divider {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    margin-block-start: 4px;
+  .public-match {
+    text-align: center;
     color: var(--muted);
-    font-weight: 850;
-  }
-  .public-divider::before,
-  .public-divider::after {
-    content: '';
-    flex: 1;
-    border-block-start: 2px dashed #d0ced8;
+    font-size: 0.95rem;
+    text-wrap: pretty;
   }
   .public-badge {
     inline-size: 72px;
@@ -998,6 +1038,20 @@
     min-block-size: 51px;
     font-size: 1.35rem;
   }
+  .fun-actions {
+    display: grid;
+    inline-size: 100%;
+    grid-template-columns: 1fr 1.25fr;
+    gap: 12px;
+  }
+  .fun-actions .btn {
+    font: 600 clamp(1rem, 4vw, 1.25rem)/1.15 var(--heading);
+    padding: 6px;
+    gap: 4px;
+  }
+  .fun-actions .solved svg {
+    width: 20px;
+  }
   .play-area .scores {
     margin-top: 0;
   }
@@ -1044,6 +1098,17 @@
   .tv-board .scores {
     font-size: 1.2rem;
   }
+  .time-track {
+    display: none;
+  }
+  .tv-cue {
+    display: grid;
+    justify-items: center;
+    gap: 2vmin;
+  }
+  .tv-cue img {
+    width: min(16vmin, 150px);
+  }
   @media (min-aspect-ratio: 5/4) and (min-width: 900px) {
     .tv-mode.drawing .doodles {
       display: none;
@@ -1054,8 +1119,8 @@
     }
     .tv-mode.drawing main > h1 {
       position: absolute;
-      top: 22px;
-      width: 245px;
+      top: 1dvh;
+      width: min(38vw, 48dvh);
     }
     .tv-board {
       grid-template-columns: minmax(0, 1fr) 30%;
@@ -1072,10 +1137,58 @@
       grid-row: 1;
       flex-direction: column;
       text-align: center;
+      border: 3px solid var(--ink);
+      background-color: var(--yellow);
+      background-image: repeating-linear-gradient(-50deg, #ffffff35 0 1.4vmin, transparent 1.4vmin 3vmin);
+      box-shadow: 1px 4px var(--ink);
+      border-radius: 18px;
+      padding: 1.6vmin 2vmin;
+      gap: 0.6vmin;
+      overflow-wrap: anywhere;
+    }
+    .tv-board .game-row:has(.urgent) {
+      background-color: var(--pink);
     }
     .tv-board .clock {
-      font-size: clamp(2rem, 5dvh, 4rem);
-      padding: 12px 25px;
+      font-size: clamp(1.8rem, 5.5dvh, 3.6rem);
+      padding: 0;
+      background: none;
+      border: 0;
+      flex-wrap: wrap;
+      inline-size: 100%;
+    }
+    .tv-board .time-track {
+      display: block;
+      inline-size: 100%;
+      height: 1.6vmin;
+      overflow: hidden;
+      border: 2px solid var(--ink);
+      border-radius: 2vmin;
+      background: var(--paper);
+    }
+    .time-track span {
+      display: block;
+      height: 100%;
+      background: #8653ec;
+      transform-origin: left;
+    }
+    .tv-board.casual .game-row {
+      align-self: end;
+    }
+    .tv-board.casual .tv-cue {
+      grid-column: 2;
+      grid-row: 2 / 5;
+      align-self: start;
+      gap: 4vmin;
+      margin-top: 4vmin;
+    }
+    .tv-cue .big {
+      background: var(--purple);
+      transform: rotate(-3deg);
+      border: 3px solid var(--ink);
+      border-radius: 18px;
+      padding: 1.5vmin;
+      box-shadow: 1px 4px var(--ink);
     }
     .tv-board .scores {
       grid-template-columns: 1fr;
@@ -1178,6 +1291,32 @@
     display: inline;
     vertical-align: middle;
     margin-right: 5px;
+  }
+  .points-guide {
+    display: grid;
+    grid-template-columns: 1fr 1.5fr;
+    gap: 10px;
+    margin: 0;
+  }
+  .points-guide div {
+    padding: 10px 4px;
+    border: 2px solid var(--ink);
+    box-shadow: 0 3px var(--ink);
+    background: var(--mint);
+    border-radius: 14px;
+  }
+  .points-guide div + div {
+    background: var(--yellow);
+  }
+  .points-guide dd {
+    margin: 0;
+    font: 600 clamp(1rem, 4.9vw, 1.25rem)/1.25 var(--heading);
+  }
+  .points-guide ~ .tip p {
+    margin: 5px 0 13px;
+  }
+  .points-guide ~ .tip p:last-child {
+    margin-bottom: 0;
   }
   .help {
     display: grid;
@@ -1357,7 +1496,8 @@
     }
   }
   @media (max-width: 480px) {
-    .setup.two-phones {
+    .setup.two-phones,
+    .setup:has(.rules) {
       gap: 12px;
     }
     .two-phones .public-action {
@@ -1571,5 +1711,24 @@
   }
   .drawing:not(.tv-mode) .play-area {
     align-content: start;
+  }
+}
+@media (max-width: 360px), (orientation: landscape) and (max-height: 430px) {
+  .fun-actions .btn {
+    font-size: 1rem;
+    min-block-size: 44px;
+    padding-inline: 4px;
+  }
+  .fun-actions .solved svg,
+  .play-area.casual .instruction {
+    display: none;
+  }
+  .play-area.casual {
+    row-gap: 7px;
+  }
+}
+@media (max-width: 360px) and (max-height: 600px) {
+  .play-area.casual .round-tag {
+    display: none;
   }
 }

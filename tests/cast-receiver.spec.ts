@@ -4,7 +4,7 @@ import { QRCodeSVG } from 'qrcode.react'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { build } from 'vite'
-import { applyAction, createGame } from '../src/game.ts'
+import { applyAction, createFunGame, createGame } from '../src/game.ts'
 import type { Request } from '../src/protocol.ts'
 
 type Display = Extract<Request, { type: 'publish' | 'ink' }> & { qr?: string }
@@ -32,7 +32,7 @@ test('registered Cast receiver works from static files without a room or video s
   if (!('output' in output)) throw new Error('No Cast sender bundle.')
   const tv = await page.context().newPage()
   const origin = 'https://drawing.example/game/'
-  for (const file of ['receiver.html', 'wordmark.svg', 'trophy.svg']) {
+  for (const file of ['receiver.html', 'wordmark.svg', 'trophy.svg', 'ghost.svg']) {
     await tv.route(origin + file, (route) => route.fulfill({ path: 'public/' + file }))
   }
   await tv.route('**/receiver.js*', (route) => route.fulfill({ path: 'public/receiver.js' }))
@@ -339,6 +339,78 @@ test('registered Cast receiver works from static files without a room or video s
   await deliver({ ...waiting, game: group })
   await expect(tv.getByText('It’s a tie!')).toBeVisible()
   await expect(tv.locator('#winning-score')).toHaveText('100 points each')
+
+  // A shared phone may switch from a scored match to unbounded, nameless play.
+  // Clear the previous winners and invite, and keep private choices off the wire.
+  const fun = createFunGame('easy')
+  fun.turn = 500
+  await deliver({ ...waiting, game: { ...fun, fun: false } })
+  await expect(tv.getByText('It’s a tie!')).toBeVisible()
+  await deliver({ ...waiting, game: fun })
+  await expect(tv.locator('#round')).toHaveText('Just for fun')
+  await expect(tv.locator('#celebration')).toBeHidden()
+  await expect(tv.locator('dl')).toBeHidden()
+  await expect(tv.locator('dl')).toBeEmpty()
+  await expect(image).not.toHaveAttribute('src')
+  messages.length = 0
+  applyAction(fun, { type: 'ready' })
+  await send({ type: 'publish', game: fun, strokes: [] })
+  await expect(tv.locator('#prompt')).toHaveText('Choosing a secret word…')
+  applyAction(fun, { type: 'pick', index: 0 })
+  await send({ type: 'publish', game: fun, strokes: [] })
+  await send({ type: 'ink', ink: { type: 'stroke', stroke } })
+  await expect(board.locator('circle')).toHaveCount(1)
+  expect(await pixel(400, 400)).toEqual(red)
+  await expect(tv.locator('#clock')).toBeHidden()
+  await expect(tv.locator('#turn')).not.toHaveClass(/urgent/)
+  await expect(tv.locator('#answer')).toBeEmpty()
+  expect(await status(7)).toMatchObject([
+    { data: { inkVisible: true, timerVisible: false, answerVisible: false } },
+  ])
+  for (const raw of messages.slice(0, 2)) {
+    const packet = JSON.parse(raw)
+    expect(packet.game).toMatchObject({ fun: true, choices: [], word: '' })
+    expect(packet.game).not.toHaveProperty('deck')
+  }
+
+  applyAction(fun, { type: 'reveal' })
+  await send({ type: 'publish', game: fun, strokes: [stroke] })
+  await expect(tv.locator('#answer')).toHaveText(fun.word)
+  await expect(tv.locator('#status')).toHaveText('The word was')
+  expect(await pixel(400, 400)).toEqual(red)
+  applyAction(fun, { type: 'next' })
+  await send({ type: 'publish', game: fun, strokes: [] })
+  await expect(board).toBeHidden()
+  await expect(tv.locator('#answer')).toBeEmpty()
+  await expect(tv.locator('#round')).toHaveText('Just for fun')
+  await expect(tv.locator('#celebration')).toBeHidden()
+  applyAction(fun, { type: 'ready' })
+  applyAction(fun, { type: 'pick', index: 1 })
+  applyAction(fun, { type: 'solved' })
+  await send({ type: 'publish', game: fun, strokes: [] })
+  await expect(tv.locator('#status')).toHaveText('Guessed it!')
+  await expect(tv.locator('#answer')).toHaveText(fun.word)
+
+  // A custom timer can be longer than the default minute.
+  const timed = createFunGame('easy', 150)
+  const now = Date.now()
+  applyAction(timed, { type: 'ready' }, now)
+  applyAction(timed, { type: 'pick', index: 1 }, now)
+  await send({ type: 'publish', game: timed, now, strokes: [] })
+  await expect(tv.getByRole('timer')).toHaveText(/^2:(30|2\d)$/)
+  await expect(tv.locator('#answer')).toBeEmpty()
+  await expect(tv.locator('dl')).toBeHidden()
+  await send({ type: 'publish', game: timed, now: timed.deadline - 5_000, strokes: [stroke] })
+  await expect(tv.locator('#turn')).toHaveClass(/urgent/)
+  await expect(tv.locator('#answer')).toBeEmpty()
+  applyAction(timed, { type: 'timeout' }, timed.deadline)
+  await send({ type: 'publish', game: timed, strokes: [stroke] })
+  await expect(tv.locator('#status')).toHaveText('Time’s up!')
+  await expect(tv.locator('#answer')).toHaveText(timed.word)
+  await expect(tv.locator('#clock')).toBeHidden()
+  await expect(tv.locator('#turn')).not.toHaveClass(/urgent/)
+  expect(await pixel(400, 400)).toEqual(red)
+
   await deliver({ type: 'publish', game: null, strokes: [] })
   await expect(tv.locator('#celebration')).toBeHidden()
   await expect(tv.locator('#winner')).toBeEmpty()

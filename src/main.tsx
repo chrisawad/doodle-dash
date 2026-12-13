@@ -132,9 +132,9 @@ function App() {
             {sound ? <Volume2 /> : <VolumeX />}
           </button>
           {!watching && (
-            <button type="button" className="top-btn" onClick={() => show('help')} aria-label="How to play">
+            <button type="button" className="top-btn" onClick={() => show('help')} aria-label="Scoring and how to play">
               <CircleHelp />
-              <span>How to play</span>
+              <span>Scoring &amp; rules</span>
             </button>
           )}
         </div>
@@ -236,7 +236,7 @@ function App() {
       {overlay === 'install' && <Install close={close} />}
       {overlay === 'exit' && (
         <Modal title="Leave this game?" close={close}>
-          <p>This will end the game for both players and clear the scores.</p>
+          <p>{game?.fun ? 'This will end your drawing session.' : 'This will end the game for both players and clear the scores.'}</p>
           <button className="btn primary" onClick={close}>
             Keep playing
           </button>

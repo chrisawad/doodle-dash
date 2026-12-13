@@ -17,7 +17,8 @@
   const invitation = byId('invite')
   const image = byId('qr')
   let drawing = false
-  let deadline = 0
+  let deadline = null
+  let duration = 60
   let strokes = []
 
   // The winner remains visible even if animations are disabled on the TV.
@@ -127,10 +128,11 @@
   }
 
   function tick() {
-    const remaining = Math.max(0, Math.ceil((deadline - performance.now()) / 1000))
-    const value = drawing ? Math.floor(remaining / 60) + ':' + String(remaining % 60).padStart(2, '0') : ''
+    const remaining = deadline === null ? null : Math.max(0, Math.ceil((deadline - performance.now()) / 1000))
+    const value = remaining === null ? '' : Math.floor(remaining / 60) + ':' + String(remaining % 60).padStart(2, '0')
     if (byId('clock').textContent !== value) byId('clock').textContent = value
-    byId('turn').classList.toggle('urgent', drawing && remaining <= 10)
+    if (remaining !== null) byId('time-left').style.transform = 'scaleX(' + Math.min(1, remaining / duration) + ')'
+    byId('turn').classList.toggle('urgent', remaining !== null && remaining <= 10)
   }
   setInterval(tick, 200)
 
@@ -175,11 +177,19 @@
 
   function publish({ game, strokes: snapshot, now, invite, qr }) {
     if (!validBoard(snapshot)) return
-    if (game && (!Array.isArray(game.names) || game.names.length < 2 || game.names.length > 8 ||
-      !game.names.every((name) => typeof name === 'string') ||
-      ![game.scores, game.earned].every((values) => Array.isArray(values) &&
-        values.length === game.names.length && values.every(Number.isSafeInteger)))) return
-    showInvite(invite, qr, !game)
+    const fun = game && game.fun === true
+    if (game) {
+      const { names, scores, earned } = game
+      if (!Array.isArray(names) || !names.every((name) => typeof name === 'string') ||
+        ![scores, earned].every((values) => Array.isArray(values) &&
+          values.length === names.length && values.every(Number.isSafeInteger))) return
+      if (fun) {
+        if (names.length || game.rounds !== 0 || game.phase === 'finished' ||
+          (game.queue !== undefined && (!Array.isArray(game.queue) || game.queue.length)) ||
+          !Number.isSafeInteger(game.turn) || game.turn < 0) return
+      } else if (names.length < 2 || names.length > 8) return
+    }
+    showInvite(fun ? undefined : invite, qr, !game)
     const phase = game && game.phase
     const result = phase === 'result'
     const finished = phase === 'finished'
@@ -190,11 +200,19 @@
       celebration.hidden = !finished
       if (!finished) byId('winner').textContent = byId('winning-score').textContent = ''
     }
-    score.hidden = byId('turn').hidden = !game
+    score.hidden = !game || fun
+    byId('turn').hidden = !game
     replaceBoard(result || drawing ? snapshot : [])
 
     // Translate the sender's deadline onto the receiver's monotonic clock.
-    deadline = performance.now() + (drawing ? Math.min(60000, game.deadline - (now || Date.now())) : 0)
+    duration = game && Number.isInteger(game.turnSeconds) && game.turnSeconds > 0 && game.turnSeconds <= 3600
+      ? game.turnSeconds : 60
+    deadline = drawing && game.deadline > 0
+      ? performance.now() + Math.min(duration * 1000, game.deadline - (now || Date.now()))
+      : null
+    byId('clock').hidden = deadline === null
+    byId('turn').classList.toggle('timed', deadline !== null)
+    byId('fun-tip').hidden = !fun
     tick()
     byId('answer').textContent = result ? game.word : ''
     score.textContent = ''
@@ -202,6 +220,14 @@
       byId('round').textContent = ''
       byId('status').textContent = ''
       prompt.textContent = 'Waiting for the players…'
+      return
+    }
+    const outcome = game.correct ? 'Guessed it!' : fun && game.revealed ? 'The word was' : 'Time’s up!'
+    byId('status').textContent = finished ? 'Final scores' : result ? outcome : drawing ? 'Guess the word!' : 'Get ready!'
+    if (fun) {
+      byId('round').textContent = 'Just for fun'
+      prompt.textContent = phase === 'choose' ? 'Choosing a secret word…' : 'Pass to the next artist'
+      byId('cue').textContent = drawing ? 'Say it out loud!' : result ? 'Who’s drawing next?' : 'No peeking!'
       return
     }
     const { names, scores } = game
@@ -221,18 +247,25 @@
         zoomInvite(false)
       } else prompt.textContent = winner
     } else prompt.textContent = names[artist] + ' is picking a word…'
-    byId('status').textContent = finished ? 'Final scores' : result ? (game.correct ? 'Guessed it!' : 'Time’s up!')
-      : drawing ? 'Guess the word!' : 'Get ready!'
     score.classList.toggle('compact', names.length > 3)
     for (const i of order) {
-      const role = i === artist ? 'Draw' : 'Guess'
-      const prefix = finished ? '' : (result ? '+' + game.earned[i] : role) + ' · '
       const row = document.createElement('div')
       row.className = finished && scores[i] === high ? 'card champion' : !finished && i === artist ? 'card artist' : 'card'
       const label = document.createElement('dt')
       const points = document.createElement('dd')
+      const avatar = svg('svg')
+      avatar.setAttribute('aria-hidden', 'true')
+      avatar.setAttribute('viewBox', '0 0 48 48')
+      avatar.style.color = ['#b59bff', '#ff94ab', '#91e5ca', '#ffb46e', '#ffda48', '#a6df79', '#8bc8ff', '#ebb7ff'][i]
+      const face = svg('use')
+      face.setAttribute('href', i % 2 ? '#cat' : '#buddy')
+      avatar.appendChild(face)
+      const role = document.createElement('span')
+      role.className = 'role'
+      role.textContent = finished ? (scores[i] === high ? '★' : '') : result ? '+' + game.earned[i] : i === artist ? 'Draw' : 'Guess'
       label.textContent = names[i]
-      points.textContent = prefix + scores[i] + ' pts'
+      points.append(role, document.createTextNode(scores[i] + ' pts'))
+      label.append(avatar)
       row.append(label, points)
       score.append(row)
     }

@@ -1,5 +1,5 @@
 import { createContext, memo, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
-import { ArrowRight, Volume2, VolumeX } from 'lucide-react'
+import { ArrowRight, Image, Volume2, VolumeX } from 'lucide-react'
 import { Modal } from './Panels.tsx'
 import { act } from './session.ts'
 import { soundOn } from './sound.ts'
@@ -35,8 +35,8 @@ export function KidsPreference({ children }: { children: ReactNode }) {
 export function KidsSwitch() {
   const { enabled, change } = useContext(Kids)
   return (
-    <label className="kids-mode" htmlFor="kids">
-      <span className="kids-icon" aria-hidden="true">
+    <label className="mode-switch" htmlFor="kids">
+      <span className="mode-icon" aria-hidden="true">
         🐼
       </span>
       <span>
@@ -57,15 +57,21 @@ export function KidsSwitch() {
 }
 
 const LocalPicture = memo(function LocalPicture({ word }: { word: string }) {
-  const [open, show] = useState(false)
-  const picture = pictureFor(word)
+  const [view, setView] = useState<'hidden' | 'open' | 'seen'>('hidden')
+  const picture = view === 'hidden' ? undefined : pictureFor(word)
   return (
     <>
-      <button className="btn see-word" type="button" aria-label={'See ' + word} onClick={() => show(true)}>
-        <img className="thumbnail" src={picture} alt="" />
+      <button
+        className="btn see-word"
+        type="button"
+        aria-label={'See ' + word}
+        aria-haspopup="dialog"
+        onClick={() => setView('open')}
+      >
+        {picture ? <img className="thumbnail" src={picture} alt="" /> : <Image aria-hidden="true" />}
       </button>
-      {open && (
-        <Modal title={word} close={() => show(false)}>
+      {view === 'open' && (
+        <Modal title={word} close={() => setView('seen')}>
           <img className="word-picture" src={picture} alt={word} />
         </Modal>
       )}
@@ -150,7 +156,7 @@ export function useWordHelp(enabled: boolean) {
         >
           {audible ? <Volume2 aria-hidden="true" /> : <VolumeX aria-hidden="true" />}
         </button>
-        <LocalPicture word={word} />
+        <LocalPicture key={word} word={word} />
       </>
     )
   }
@@ -172,7 +178,7 @@ export function KidsChoices({ choices }: { choices: string[] }) {
           : !audible
             ? 'Turn sound on to hear the words.'
             : problem || 'Use headphones to listen in secret.'}{' '}
-        Tap a picture to make it bigger.
+        Try reading first. Tap the picture icon for a clue.
       </p>
       <div className="choices kids-choices">
         {choices.map((word, i) => (

@@ -4,14 +4,14 @@ import { act, draw, replay, useSession } from './session.ts'
 import Board from './Board.tsx'
 import { Face } from './Art.tsx'
 import { Modal } from './Panels.tsx'
-import { TURN_SECONDS, type Game } from './game.ts'
+import { turnDuration, type Game } from './game.ts'
 import { TvInvite } from './Invite.tsx'
 import { play } from './sound.ts'
 import { KidsChoices, KidsSwitch, useKids, useWordHelp } from './Kids.tsx'
 
 function Clock({ game }: { game: Game }) {
   const { seat } = useSession()
-  const time = () => Math.max(0, Math.min(TURN_SECONDS, Math.ceil((game.deadline - Date.now()) / 1000)))
+  const time = () => Math.max(0, Math.min(turnDuration(game), Math.ceil((game.deadline - Date.now()) / 1000)))
   const [seconds, setSeconds] = useState(time)
   useEffect(() => {
     const tick = () => {
@@ -33,6 +33,11 @@ function Clock({ game }: { game: Game }) {
     >
       <Timer />
       {Math.floor(seconds / 60)}:{String(seconds % 60).padStart(2, '0')}
+      {(seat === 'tv' || seat === 'mirror') && (
+        <span className="time-track" aria-hidden="true">
+          <span style={{ transform: 'scaleX(' + seconds / turnDuration(game) + ')' }} />
+        </span>
+      )}
     </span>
   )
 }
@@ -53,6 +58,7 @@ function Queue({ game }: { game: Game }) {
 }
 
 function Round({ game }: { game: Game }) {
+  if (game.fun) return <div className="round-tag">Just for fun <span>·</span> {game.difficulty}</div>
   return (
     <div className="round-tag">
       Round {1 + Math.floor(game.turn / game.names.length)} of {game.rounds} <span>·</span> {game.difficulty}
@@ -62,6 +68,7 @@ function Round({ game }: { game: Game }) {
 }
 
 function Scores({ game }: { game: Game }) {
+  if (game.fun) return null
   const group = game.names.length > 2
   return (
     <ul className={group ? 'scores group-scores' : 'scores'} aria-label="Scores">
@@ -127,6 +134,16 @@ function Guesses({ who }: { who: string }) {
 function SpokenGuess({ game, drawer }: { game: Game; drawer: number }) {
   const [picking, setPicking] = useState(false)
   const group = game.names.length > 2
+  if (game.fun) {
+    return (
+      <div className="fun-actions">
+        <button className="btn quiet" onClick={() => act({ type: 'reveal' })}>Reveal word</button>
+        <button className="btn primary solved" onClick={() => act({ type: 'solved' })}>
+          <Check aria-hidden="true" />Guessed it!
+        </button>
+      </div>
+    )
+  }
   return (
     <>
       <button
@@ -165,15 +182,15 @@ function SpokenGuess({ game, drawer }: { game: Game; drawer: number }) {
 function Drawing({ game }: { game: Game }) {
   const { seat, strokes, miss } = useSession()
   const [reveal, show] = useState(seat !== null)
-  const drawer = game.turn % game.names.length
+  const drawer = game.fun ? -1 : game.turn % game.names.length
   const artist = seat === null || seat === drawer
   const kids = useKids() && artist && reveal
   const help = useWordHelp(kids)
   const other = game.names.length === 2 ? game.names[1 - drawer] : undefined
-  const prompt = game.names[drawer] + ' is drawing'
+  const prompt = game.fun ? 'Just for fun' : game.names[drawer] + ' is drawing'
   const watching = seat === 'tv' || seat === 'mirror'
   return (
-    <section className={'play-area' + (watching ? ' tv-board' : '')}>
+    <section className={'play-area' + (watching ? ' tv-board' : '') + (game.fun ? ' casual' : '')}>
       <div className={kids ? 'game-row kids-row' : 'game-row'}>
         {artist ? (
           <button className="secret" type="button" aria-pressed={reveal} onClick={() => show((v) => !v)}>
@@ -193,7 +210,7 @@ function Drawing({ game }: { game: Game }) {
           <h2>{prompt}</h2>
         )}
         {kids && help.controls(game.word)}
-        <Clock game={game} />
+        {game.deadline > 0 && <Clock game={game} />}
       </div>
       {kids && help.problem && <p role="status">{help.problem}</p>}
       <Board strokes={strokes} editable={artist} onInk={draw} />
@@ -209,14 +226,19 @@ function Drawing({ game }: { game: Game }) {
           </p>
         </>
       ) : watching ? (
-        <p className="big">Guess the word!</p>
+        game.fun ? (
+          <div className="tv-cue">
+            <p className="big">Guess the word!</p>
+            <img src={import.meta.env.BASE_URL + 'ghost.svg'} alt="" />
+          </div>
+        ) : <p className="big">Guess the word!</p>
       ) : typeof seat === 'number' && seat < game.names.length ? (
         <Guesses who={game.names[seat]} />
       ) : (
         <p className="queued-notice">You’re watching. You’ll play in the next game.</p>
       )}
       <Scores game={game} />
-      <Round game={game} />
+      {!(game.fun && watching) && <Round game={game} />}
     </section>
   )
 }
@@ -225,17 +247,17 @@ export function Match({ game, exit }: { game: Game; exit: () => void }) {
   const { seat, strokes } = useSession()
   const kids = useKids()
   const { phase, names, turn, rounds } = game
-  const drawerIndex = turn % names.length
+  const drawerIndex = game.fun ? -1 : turn % names.length
   const artist = seat === null || seat === drawerIndex
   const drawer = names[drawerIndex]
   const guessing =
     names.length === 2 ? names[1 - drawerIndex] + ' will guess.' : 'The other players will guess.'
   const guesser = names[game.earned.findIndex((points, i) => i !== drawerIndex && points > 0)]
-  const final = turn === rounds * names.length - 1
+  const final = !game.fun && turn === rounds * names.length - 1
   const queued = typeof seat === 'number' && seat >= names.length
   const watching = seat === 'tv' || seat === 'mirror' || queued
   useEffect(() => {
-    if (phase === 'result') play(game.correct ? [523, 660, 784, 1047] : [392, 330, 220], 0.12)
+    if (phase === 'result') play(game.correct ? [523, 660, 784, 1047] : game.revealed ? [523, 659] : [392, 330, 220], 0.12)
     if (phase === 'finished') play([523, 659, 784, 880, 784, 1047], 0.14)
     if (phase === 'drawing') play([440, 660])
   }, [phase, game.correct])
@@ -246,15 +268,15 @@ export function Match({ game, exit }: { game: Game; exit: () => void }) {
       {phase !== 'finished' && <Round game={game} />}
       {(phase === 'handoff' || phase === 'choose') && !artist ? (
         <>
-          <Face player={drawerIndex} />
-          <h2>{drawer} is picking a word…</h2>
-          <p>{watching ? guessing : 'You’re guessing!'} The drawing will appear here.</p>
+          <Face player={game.fun ? turn % 8 : drawerIndex} />
+          <h2>{game.fun ? (phase === 'handoff' ? 'Who’s drawing next?' : 'Choosing a secret word…') : drawer + ' is picking a word…'}</h2>
+          <p>{game.fun ? 'Get ready to guess out loud!' : watching ? guessing : 'You’re guessing!'} The drawing will appear here.</p>
         </>
       ) : phase === 'handoff' ? (
         <>
-          <Face player={drawerIndex} />
-          <h2>{seat === null ? 'Pass to ' + drawer : drawer + ', you’re up!'}</h2>
-          <p>{guessing} Keep the next screen private.</p>
+          <Face player={game.fun ? turn % 8 : drawerIndex} />
+          <h2>{game.fun ? 'Who’s drawing next?' : seat === null ? 'Pass to ' + drawer : drawer + ', you’re up!'}</h2>
+          <p>{game.fun ? 'Hand the phone to anyone who wants to draw.' : guessing} Keep the next screen private.</p>
           <KidsSwitch />
           <button className="btn primary" onClick={() => act({ type: 'ready' })}>
             I’m ready <ArrowRight />
@@ -266,7 +288,8 @@ export function Match({ game, exit }: { game: Game; exit: () => void }) {
         <>
           <h2>Pick a word</h2>
           <p>
-            <LockKeyhole size={17} /> Only you can see these. Pick one to start the {TURN_SECONDS}s clock.
+            <LockKeyhole size={17} /> Only you can see these.{' '}
+            {turnDuration(game) ? 'Pick one to start the ' + turnDuration(game) + 's clock.' : 'Take your time.'}
           </p>
           <div className="choices">
             {game.choices.map((word, index) => (
@@ -279,7 +302,7 @@ export function Match({ game, exit }: { game: Game; exit: () => void }) {
         </>
       ) : phase === 'result' ? (
         <>
-          <h2>{game.correct ? (guesser ? guesser + ' guessed it!' : 'Guessed it!') : 'Time’s up!'}</h2>
+          <h2>{game.correct ? (guesser ? guesser + ' guessed it!' : 'Guessed it!') : game.revealed ? 'Word revealed!' : 'Time’s up!'}</h2>
           <p>
             The word was <strong className="word">{game.word}</strong>
           </p>
@@ -288,13 +311,14 @@ export function Match({ game, exit }: { game: Game; exit: () => void }) {
               <Board editable={false} strokes={strokes} />
             </div>
           )}
-          {!game.correct && <p>No points this turn.</p>}
+          {!game.fun && !game.correct && <p>No points this turn.</p>}
           <Scores game={game} />
           {!watching && (
             <button className="btn primary" onClick={() => act({ type: 'next' })}>
               {final ? 'Final scores' : 'Next turn'} <ArrowRight />
             </button>
           )}
+          {game.fun && !watching && <button className="text-action" onClick={exit}>Back to setup</button>}
         </>
       ) : phase === 'finished' ? (
         <>
