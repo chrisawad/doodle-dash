@@ -29,6 +29,8 @@
     color: var(--ink);
     background-color: var(--paper);
     accent-color: #6f43c5;
+    /* A pinch started outside the board must not zoom the next turn, either. */
+    touch-action: pan-x pan-y;
   }
   body {
     margin: 0;

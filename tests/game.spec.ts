@@ -549,6 +549,62 @@ test('offline pass and play restores a closed tab and forgets a game after leavi
   await expectCleanStart(fresh)
 })
 
+test('a pinch and an interrupted stroke leave touch drawing usable through handoff', async ({ page }) => {
+  await page.goto(root)
+  await page.getByPlaceholder('Player 1').fill('Alex')
+  await page.getByPlaceholder('Player 2').fill('Sam')
+  await press(page, 'Start game')
+  await pick(page)
+
+  const session = await page.context().newCDPSession(page)
+  const touch = (
+    type: 'touchStart' | 'touchMove' | 'touchEnd' | 'touchCancel',
+    ...touchPoints: { id: number; x: number; y: number }[]
+  ) => session.send('Input.dispatchTouchEvent', { type, touchPoints })
+
+  // Start outside the canvas, which already suppresses browser gestures.
+  const row = (await page.locator('.game-row').boundingBox())!
+  const fingers = (distance: number) =>
+    [-1, 1].map((side, id) => ({
+      id,
+      x: row.x + row.width / 2 + side * distance,
+      y: row.y + row.height / 2,
+    }))
+  await touch('touchStart', ...fingers(28))
+  for (const distance of [45, 65, 85, 105, 125, 145]) await touch('touchMove', ...fingers(distance))
+  await touch('touchEnd')
+
+  const canvas = page.locator('canvas')
+  const board = (await canvas.boundingBox())!
+  await touch('touchStart', { id: 1, x: board.x + 30, y: board.y + 30 })
+  await expect(page.getByRole('button', { name: 'Undo' })).toBeEnabled()
+  // Simulate a system interruption that never delivers the end of the stroke to React.
+  await page.evaluate(() => {
+    for (const type of ['pointercancel', 'lostpointercapture']) {
+      window.addEventListener(type, (event) => event.stopImmediatePropagation(), { capture: true, once: true })
+    }
+  })
+  await touch('touchCancel')
+  expect(await page.evaluate(() => visualViewport!.scale)).toBeCloseTo(1)
+
+  async function drawByTouch() {
+    await press(page, 'Red')
+    const { x, y, width, height } = (await canvas.boundingBox())!
+    const point = (fraction: number) => ({ id: 2, x: x + width * fraction, y: y + height / 2 })
+    await touch('touchStart', point(0.2))
+    await touch('touchMove', point(0.8))
+    await touch('touchEnd')
+    await expect.poll(() => marked(page)).toBe(true)
+    await press(page, 'Undo')
+    await expect.poll(() => marked(page)).toBe(false)
+  }
+  await drawByTouch()
+  await press(page, 'Guessed it!')
+  await press(page, 'Next turn')
+  await pick(page)
+  await drawByTouch()
+})
+
 test('landscape phones keep the drawing area, clock and spoken guess control within reach', async ({
   page,
 }) => {

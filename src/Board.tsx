@@ -117,12 +117,20 @@ export default function Board({ strokes, editable, onInk }: Props) {
   useLayoutEffect(() => {
     if (!toolbar.current) return
     const cleanup = setupToolbar(toolbar.current, id)
+    const interrupt = () => {
+      endStroke()
+      setPenDown(false)
+    }
+    window.addEventListener('blur', interrupt)
+    document.addEventListener('visibilitychange', interrupt)
     return () => {
+      window.removeEventListener('blur', interrupt)
+      document.removeEventListener('visibilitychange', interrupt)
       cleanup()
       if (pointer.current) cancelAnimationFrame(pointer.current.frame)
       pointer.current = null
     }
-  }, [editable, id])
+  }, [editable, id, onInk])
 
   const image = (
     <canvas id={id} ref={canvas} width={width} height={height} role="img" aria-label="Live drawing" />
@@ -154,7 +162,12 @@ export default function Board({ strokes, editable, onInk }: Props) {
   }
 
   function down(e: PointerEvent<HTMLButtonElement>) {
-    if (pointer.current || e.button !== 0 || !e.isPrimary) return
+    if (e.button !== 0) return
+    // Only one contact draws. Another finger may be resting outside the board,
+    // and a missed up/cancel can leave a pointer ID after capture has ended.
+    const active = pointer.current
+    if (active && active.id !== e.pointerId && e.currentTarget.hasPointerCapture(active.id)) return
+    endStroke()
     e.currentTarget.setPointerCapture(e.pointerId)
     setPenDown(false)
     const point = toPoint(e.nativeEvent, canvas.current!.getBoundingClientRect())
@@ -185,12 +198,17 @@ export default function Board({ strokes, editable, onInk }: Props) {
     if (!active.frame) active.frame = requestAnimationFrame(flush)
   }
 
-  function finish(e: PointerEvent<HTMLButtonElement>) {
-    if (pointer.current?.id !== e.pointerId) return
-    if (e.type === 'pointerup') move(e)
+  function endStroke() {
+    if (!pointer.current) return
     cancelAnimationFrame(pointer.current.frame)
     flush()
     pointer.current = null
+  }
+
+  function finish(e: PointerEvent<HTMLButtonElement>) {
+    if (pointer.current?.id !== e.pointerId) return
+    if (e.type === 'pointerup') move(e)
+    endStroke()
   }
 
   function moveCursor(e: KeyboardEvent<HTMLButtonElement>) {
