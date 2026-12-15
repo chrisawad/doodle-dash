@@ -50,7 +50,9 @@ The host phone keeps the game state and timer. PeerJS Cloud introduces the brows
 
 ### Returning to a game
 
-Wake your phone or reopen the game in the same browser profile. The game automatically tries to recover your seat and synchronize with the host. The host needs to come back online for remote players to reconnect. **Retry now** starts another attempt immediately. The original turn clock keeps running while a screen sleeps.
+Wake your phone or reopen the game in the same browser profile. The game asks the host for the latest drawing and scores. If the connection has gone quiet, it automatically reconnects using your saved seat. The original turn clock keeps running while a screen sleeps.
+
+If you see **Reconnecting to your room…**, keep the host’s game open and tap **Retry now** to start a fresh attempt. If that stalls, guests with a saved seat can tap **Reload & rejoin**. This reopens the same seat without leaving the room or scanning the QR code again.
 
 The game saves progress in the tab. If the tab closes, the game can restore a copy on the device for two hours after the last save. It includes the local game or the player's seat. A host also stores the board, scores, remaining words and room credentials. Leaving clears the active recovery copy. Private browsing, disabled storage, clearing site data or switching browsers can prevent recovery. Closing a tab does not send a departure. Use **Leave** while connected so the remaining group can continue and a connected player can take over hosting.
 

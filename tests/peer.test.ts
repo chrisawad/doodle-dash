@@ -91,6 +91,14 @@ export async function peerRelay(context: BrowserContext, lobbyOpenDelay = 30) {
       if (owned.get(id) === socket) socket.send(JSON.stringify({ type: 'OPEN' }))
     }, delay)
   })
+  return async () => {
+    const dropped = [...owned]
+    for (const [id, socket] of dropped) {
+      release(id, socket)
+      await socket.close()
+    }
+    return () => dropped.length > 0 && dropped.every(([id]) => owned.has(id))
+  }
 }
 
 const executablePath =

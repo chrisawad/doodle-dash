@@ -15,6 +15,7 @@ export type Join =
   | { type: 'resume'; code: string; token: string }
 export type Request =
   | Join
+  | { type: 'sync'; probe: number }
   | { type: 'action'; action: Action }
   | { type: 'ink'; ink: Ink }
   | { type: 'castAudio'; active: boolean }
@@ -23,7 +24,7 @@ export type Request =
   | { type: 'leave' }
 export type Response =
   | { type: 'welcome'; code: string; role: Role; token: string; public?: boolean }
-  | { type: 'state'; game: Game | null; strokes: Stroke[]; now: number; seat?: number; invite?: string; castAudio?: boolean }
+  | { type: 'state'; game: Game | null; strokes: Stroke[]; now: number; seat?: number; invite?: string; castAudio?: boolean; probe?: number }
   | { type: 'presence'; players: boolean[]; viewers: number; castAudio?: boolean }
   | { type: 'ink'; ink: Ink } // all except sender
   | { type: 'miss'; text: string } // wrong guess (active players only)

@@ -16,6 +16,12 @@ import type { Ink, Join, Request, Response, Role, Stroke } from './protocol.ts'
 import { checkpoint, forget, read, recover, refreshBackup, remember, rememberCast, savedInTab } from './recovery.ts'
 
 type Status = 'idle' | 'connecting' | 'connected' | 'reconnecting'
+type Rejoin = {
+  code: string
+  attempt: number
+  phase: 'offline' | 'waiting' | 'trying' | 'manual' | 'syncing'
+  canReload: boolean
+}
 type Session = {
   game: Game | null
   replaySpeed: ReplaySpeed
@@ -24,6 +30,7 @@ type Session = {
   code: string
   isPublic: boolean
   status: Status
+  rejoin?: Rejoin
   players: boolean[]
   invite: string
   error: string
@@ -39,6 +46,7 @@ const initial: Omit<Session, 'replaySpeed'> = {
   code: '',
   isPublic: false,
   status: 'idle',
+  rejoin: undefined,
   players: [false, false],
   invite: '',
   error: '',
@@ -102,6 +110,7 @@ class Connection {
   generation = 0
   retry?: number
   failures = 0
+  attempts = 0
   handshake?: Join
   shared: boolean
   key: string
@@ -109,8 +118,19 @@ class Connection {
     this.shared = shared
     this.key = shared ? 'dd-screen' : 'dd-seat'
   }
-  status(value: Status) {
-    set(this.shared ? { tvStatus: value } : { status: value })
+  reconnecting(phase: Rejoin['phase']) {
+    if (this.shared) return set({ tvStatus: 'reconnecting' })
+    const seat = this.handshake
+    if (!seat || !('code' in seat) || !seat.code) return
+    set({
+      status: 'reconnecting',
+      rejoin: {
+        phase,
+        code: seat.code,
+        attempt: this.attempts,
+        canReload: seat.type === 'resume' && seat.token.startsWith('guest-') && savedInTab(this.key),
+      },
+    })
   }
   send(message: Request) {
     if (this.shared && message.type === 'ink') sendDisplay(message, current.strokes)
@@ -137,20 +157,33 @@ class Connection {
       remember('doodle-dash-v1-' + this.handshake.code, null)
     }
     this.failures = 0
+    this.attempts = 0
     this.handshake = undefined
     remember(this.key, null)
   }
-  resume() {
+  resume(manual = false) {
     if (this.handshake?.type !== 'resume' && !(this.handshake?.type === 'watch' && current.code)) return
     this.detach()
-    this.open(this.handshake, true)
+    if (manual) this.failures = 0
+    this.open(this.handshake, true, manual)
   }
-  open(handshake: Join, retry = false) {
+  wake() {
+    const status = this.shared ? current.tvStatus : current.status
+    if (status === 'reconnecting') {
+      if (!this.peer && !this.socket) this.resume()
+    } else if (status === 'connected' && !this.peer?.refresh()) this.resume()
+  }
+  open(handshake: Join, retry = false, manual = false) {
     this.handshake = handshake
-    this.status(retry ? 'reconnecting' : 'connecting')
-    if (retry && !navigator.onLine) return
+    if (retry) {
+      // Android's offline hint can outlast the actual outage. A user retry
+      // must still make a real connection attempt with the saved seat.
+      if (!manual && !navigator.onLine) return this.reconnecting('offline')
+      this.attempts++
+      this.reconnecting(manual ? 'manual' : 'trying')
+    } else set(this.shared ? { tvStatus: 'connecting' } : { status: 'connecting', rejoin: undefined })
     const version = ++this.generation
-    const receive = (data: Response) => {
+    const receive = (data: Response, pendingInk?: Ink[]) => {
       if (version !== this.generation) return
       switch (data.type) {
         case 'welcome': {
@@ -168,7 +201,17 @@ class Connection {
             if (this.handshake.type === 'resume' && !data.token.startsWith('host-')) {
               checkpoint({ seat: this.handshake })
             }
-            set({ seat: data.role, code: data.code, isPublic: !!data.public, status: 'connected', error: '' })
+            // A guest's seat can be confirmed before the board arrives.
+            // Keep the reconnect screen until we actually have the turn.
+            const pending = retry && !!this.peer && data.role !== 0
+            if (pending) this.reconnecting('syncing')
+            set({
+              seat: data.role,
+              code: data.code,
+              isPublic: !!data.public,
+              status: pending ? 'reconnecting' : 'connected',
+              error: '',
+            })
             if (typeof data.role === 'number' && !data.public && customReceiver && castActive())
               this.send({ type: 'castAudio', active: true })
             if (typeof data.role === 'number' && location.search)
@@ -179,6 +222,7 @@ class Connection {
         }
         case 'state':
           if (!this.shared) {
+            this.attempts = 0
             // Apply the route before React plays the phase cue on join or resume.
             updateAudio(data.castAudio)
             const game = data.game
@@ -187,7 +231,11 @@ class Connection {
             set({
               game,
               seat,
-              strokes: data.strokes,
+              status: 'connected',
+              rejoin: undefined,
+              strokes: pendingInk && game?.phase === 'drawing' && game.turn % game.names.length === seat
+                ? pendingInk.reduce(addInk, data.strokes)
+                : data.strokes,
               invite: seat === 'tv' ? data.invite || '' : '',
               miss: '',
               error: '',
@@ -224,13 +272,13 @@ class Connection {
       if (version !== this.generation) return
       this.detach()
       if (this.handshake?.type === 'resume' || (this.handshake?.type === 'watch' && current.code)) {
-        this.status('reconnecting')
+        this.reconnecting(navigator.onLine ? 'waiting' : 'offline')
         if (!navigator.onLine || (document.hidden && this.handshake?.type === 'resume')) return
         this.retry = window.setTimeout(
           () => {
             if (this.handshake) this.open(this.handshake, true)
           },
-          Math.min(8000, 750 * 2 ** Math.min(this.failures++, 4)),
+          Math.min(4000, 750 * 2 ** Math.min(this.failures++, 3)),
         )
       } else {
         this.reset()
@@ -277,6 +325,7 @@ class Connection {
       updateAudio(false)
       set({
         status: 'idle',
+        rejoin: undefined,
         seat: null,
         code: '',
         isPublic: false,
@@ -384,7 +433,19 @@ function persistDrawing() {
   if (game?.phase === 'drawing' && seat === null) saveLocal(game, strokes)
 }
 export function retryRoom() {
-  room.resume()
+  const phase = current.rejoin?.phase
+  if (current.status === 'reconnecting' && phase !== 'manual' && phase !== 'syncing') room.resume(true)
+}
+
+export function reloadRoom() {
+  // Reopen a guest's original seat. Never send leave or rejoin by name.
+  if (current.status !== 'reconnecting' || !current.rejoin?.canReload) return
+  const seat = room.handshake
+  if (seat?.type !== 'resume') return
+  remember('dd-seat', seat)
+  if (!savedInTab('dd-seat')) return retryRoom()
+  refreshBackup()
+  location.reload()
 }
 
 const resetKey = 'dd-reset-cast'
@@ -418,9 +479,7 @@ export function resetCast(draft?: SetupDraft) {
 }
 
 export function restore(query: URLSearchParams) {
-  let hiddenAt = 0
   function suspend() {
-    hiddenAt = Date.now()
     persistDrawing()
     refreshBackup()
   }
@@ -428,12 +487,8 @@ export function restore(query: URLSearchParams) {
     if (document.hidden) return
     void resumeCast()
     if (current.game?.phase === 'drawing' && current.seat === null) act({ type: 'timeout' })
-    // A sleeping phone may still report an open data channel after the
-    // network has dropped it. Rejoin with the original seat for a full sync.
-    const stale = hiddenAt && Date.now() - hiddenAt >= 5000
-    hiddenAt = 0
-    if (stale || current.status === 'reconnecting') room.resume()
-    if (stale || current.tvStatus === 'reconnecting') mirror.resume()
+    room.wake()
+    mirror.wake()
   }
   window.addEventListener('pagehide', suspend)
   window.addEventListener('pageshow', (event) => {

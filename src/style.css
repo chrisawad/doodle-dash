@@ -473,6 +473,55 @@
     display: inline;
     vertical-align: -0.15em;
   }
+  .rejoin-attempt {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 7px 14px;
+    border: 2px solid var(--ink);
+    border-radius: 24px;
+    background: #e4d8ff;
+    font-weight: 900;
+    font-variant-numeric: tabular-nums;
+  }
+  .rejoin-attempt progress {
+    appearance: none;
+    width: 20px;
+    height: 20px;
+    border-radius: 50%;
+    border: 3px solid var(--ink);
+    border-right-color: transparent;
+    background: none;
+    animation: rejoin-spin 1s linear infinite;
+  }
+  .rejoin-attempt progress::-webkit-progress-bar { display: none; }
+  .rejoin-attempt progress::-moz-progress-bar { display: none; }
+  @keyframes rejoin-spin {
+    to { rotate: 1turn; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .rejoin-attempt progress { animation-duration: 6s; }
+  }
+  .reconnect .btn {
+    inline-size: 100%;
+    min-block-size: 55px;
+    padding-inline: 10px;
+    gap: 10px;
+    font: 600 1.35rem/1.1 var(--heading);
+    border: 3px solid var(--ink);
+    box-shadow: 1px 4px 0 var(--ink);
+  }
+  .reconnect .btn svg {
+    width: 23px;
+    height: 23px;
+    stroke-width: 3;
+  }
+  .reconnect .primary[aria-disabled='true'] {
+    background: var(--mint);
+    cursor: wait;
+  }
   .center > h2 {
     max-width: 100%;
   }
@@ -1810,6 +1859,55 @@
     a:focus-visible {
       outline-color: Highlight;
     }
+  }
+}
+
+/* Keep both ways back into the room within reach on short screens. */
+@media (max-height: 640px) {
+  .app:has(.reconnect) main > h1 {
+    width: min(185px, 65%);
+  }
+  .reconnect {
+    gap: 12px;
+    padding-block: 16px 18px;
+  }
+  .rejoin-attempt {
+    padding-inline: 10px;
+    font-size: 0.9rem;
+  }
+}
+@media (orientation: landscape) and (min-width: 520px) and (max-height: 540px) {
+  .app:has(.reconnect) {
+    padding-block: max(64px, calc(env(safe-area-inset-top) + 54px)) max(10px, env(safe-area-inset-bottom));
+    align-content: center;
+    grid-template-rows: auto;
+  }
+  .app:has(.reconnect) .utility {
+    position: absolute;
+    top: max(8px, env(safe-area-inset-top));
+    inset-inline: 14px;
+  }
+  .app:has(.reconnect) main > h1 {
+    position: absolute;
+    top: max(11px, env(safe-area-inset-top));
+    width: min(170px, calc(100% - 405px));
+  }
+  .reconnect {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 9px 16px;
+    padding: 12px 18px 14px;
+    justify-items: center;
+  }
+  .reconnect > :is(h2, div, p, .primary:last-child) {
+    grid-column: 1 / -1;
+  }
+  .reconnect h2 {
+    font-size: 1.45rem;
+  }
+  .reconnect .btn {
+    min-height: 48px;
+    font-size: 1.18rem;
   }
 }
 

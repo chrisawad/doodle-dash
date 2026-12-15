@@ -12,6 +12,8 @@ import {
   Minimize2,
   QrCode,
   Settings,
+  RefreshCw,
+  RotateCcw,
 } from 'lucide-react'
 import { Brand, Doodles } from './Art.tsx'
 import { Match } from './Match.tsx'
@@ -20,7 +22,7 @@ import { KidsPreference } from './Kids.tsx'
 import { Setup, Waiting, type SetupDraft } from './Setup.tsx'
 import { Help, Install, Modal, SettingsPanel, TV, type DrawingSide } from './Panels.tsx'
 import { UpdatePrompt } from './UpdatePrompt.tsx'
-import { useSession, restore, leave, clearError, retryRoom, castRestart, resetCast } from './session.ts'
+import { useSession, restore, leave, clearError, retryRoom, reloadRoom, castRestart, resetCast } from './session.ts'
 import { Invite, TvInvite, CastInvite } from './Invite.tsx'
 import { castActive, onCast } from './cast.ts'
 import { registerInstall, isInstalled, promptInstall } from './install.ts'
@@ -41,6 +43,43 @@ function savedDrawingSide(): DrawingSide {
     // Preferences still work in memory if storage is unavailable.
   }
   return 'right'
+}
+
+function Reconnecting() {
+  const { rejoin, seat } = useSession()
+  if (!rejoin) return null
+  const { code, attempt, phase, canReload } = rejoin
+  const busy = phase === 'manual' || phase === 'syncing'
+  const active = busy || phase === 'trying'
+  const message =
+    phase === 'offline'
+      ? 'Your phone appears offline. Check your connection or try again now.'
+      : phase === 'syncing'
+        ? 'Connected! Catching up on the drawing and scores…'
+        : phase === 'waiting'
+          ? 'No answer yet. We’ll try again automatically.'
+          : seat === 0
+            ? 'Restoring your room so the other players can reconnect.'
+            : 'Looking for the host. Keep Doodle Dash open on both devices.'
+  return (
+    <section className="panel center reconnect">
+      <h2>Reconnecting to your room…</h2>
+      <div className="rejoin-attempt">
+        {active && <progress aria-label="Connecting" />}
+        Room {code}{attempt > 0 && ` · Attempt ${attempt}`}
+      </div>
+      <p id="rejoin-message" role="status">{message}</p>
+      <button className="btn primary" aria-describedby="rejoin-message" aria-disabled={busy} onClick={retryRoom}>
+        <RefreshCw aria-hidden="true" />
+        {phase === 'manual' ? 'Retrying…' : phase === 'syncing' ? 'Syncing…' : 'Retry now'}
+      </button>
+      {canReload && (
+        <button className="btn" onClick={reloadRoom}>
+          <RotateCcw aria-hidden="true" /> Reload &amp; rejoin
+        </button>
+      )}
+    </section>
+  )
 }
 
 function App() {
@@ -182,15 +221,7 @@ function App() {
           <Brand />
           <span className="sr">{game ? ' ' + game.phase : ''}</span>
         </h1>
-        {reconnecting && (
-          <section className="panel center">
-            <h2 role="status">Reconnecting to your room…</h2>
-            <p>Keep this screen open. We’ll reconnect automatically when the host is online.</p>
-            <button className="btn primary" onClick={retryRoom}>
-              Retry now
-            </button>
-          </section>
-        )}
+        {reconnecting && <Reconnecting />}
         {game && typeof seat === 'number' && status === 'connected' && missing.length > 0 && (
           <p className="notice" role="status">
             Waiting for {missing.join(', ')} to reconnect…

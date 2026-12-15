@@ -26,7 +26,7 @@ type Host = {
   game: Game | null
   strokes: Stroke[]
 }
-type Receiver = (response: Response) => void
+type Receiver = (response: Response, pendingInk?: Ink[]) => void
 type Visitor = number | 'tv'
 const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
 const prefix = 'doodle-dash-v1-'
@@ -194,7 +194,7 @@ function startRoom(host: Host, receive: Receiver, matched: () => void) {
     remember(hostKey(host.code), host)
     if (!mirror) checkpoint({ seat: { type: 'resume', code: host.code, token: host.token }, host })
   }
-  function presence() {
+  function presence(only?: DataConnection) {
     const players = Array<boolean>(Math.max(2, host.guests.length + 1)).fill(false)
     players[0] = true
     let viewers = 0
@@ -203,12 +203,14 @@ function startRoom(host: Host, receive: Receiver, matched: () => void) {
       else players[role] = true
     }
     const data: Response = { type: 'presence', players, viewers, castAudio: castAudio() }
+    if (only) return sendTo(only, data)
     receive(data)
     for (const client of clients.keys()) sendTo(client, data)
   }
-  function state(viewer: Visitor | 0): Response {
+  function state(viewer: Visitor | 0, probe?: number): Response {
     return {
       type: 'state',
+      probe,
       castAudio: castAudio(),
       game: host.game && publicGame(host.game, viewer),
       seat: viewer === 'tv' ? undefined : viewer,
@@ -405,6 +407,12 @@ function startRoom(host: Host, receive: Receiver, matched: () => void) {
       try {
         const data = JSON.parse(raw) as Request
         if (clients.has(client)) {
+          if (data.type === 'sync' && Number.isSafeInteger(data.probe)) {
+            // Only this authenticated channel gets its own view, never the
+            // drawer's choices or a role selected by the requesting phone.
+            sendTo(client, state(clients.get(client)!, data.probe))
+            return presence(client)
+          }
           if (data.type === 'leave' && clients.get(client) === 'tv') return drop()
           return play(data, client)
         }
@@ -498,6 +506,12 @@ export function openPeer(request: Join, receive: Receiver, lost: () => void) {
   let link: DataConnection | undefined
   let closed = false
   let ready = false
+  let receivedState = false
+  let probe = 0
+  let probeTimer: number | undefined
+  let pendingInk: Ink[] = []
+  let signalRetry: number | undefined
+  let signalDeadline: number | undefined
   let attempts = 0
   let retry: number | undefined
   let cancelLobby: (() => void) | undefined
@@ -505,15 +519,18 @@ export function openPeer(request: Join, receive: Receiver, lost: () => void) {
   const contested = new Set<string>()
   let openingPublic = false
   const timeout = window.setTimeout(() => {
-    if (request.type === 'resume') disconnected()
+    if (ready || request.type === 'resume') disconnected()
     else fail('Couldn’t connect. Check your network and try again.')
-  }, 20_000)
+  }, request.type === 'resume' ? 9000 : 20_000)
 
   function close(flush = false) {
     if (closed) return
     closed = true
     clearTimeout(timeout)
     clearTimeout(retry)
+    clearTimeout(probeTimer)
+    clearTimeout(signalRetry)
+    clearTimeout(signalDeadline)
     cancelLobby?.()
     room?.close(false)
     const current = peer
@@ -530,6 +547,18 @@ export function openPeer(request: Join, receive: Receiver, lost: () => void) {
     if (closed) return
     close()
     lost()
+  }
+
+  // Chrome may keep a data channel marked open across phone sleep. Ask
+  // for a fresh snapshot over it before discarding a usable connection.
+  function refresh() {
+    if (closed || !ready) return false
+    if (room) return true
+    if (!link?.open || !receivedState) return false
+    if (probeTimer !== undefined) return true
+    probeTimer = window.setTimeout(disconnected, 2500)
+    sendTo(link, { type: 'sync', probe: ++probe })
+    return true
   }
 
   function search() {
@@ -582,7 +611,9 @@ export function openPeer(request: Join, receive: Receiver, lost: () => void) {
       })
       client.on('call', (call) => call.close())
       client.on('open', () => {
-        if (!current() || ready) return
+        if (!current()) return
+        clearTimeout(signalDeadline)
+        if (ready) return
         if (host) {
           const start = () => {
             if (!current()) return
@@ -601,6 +632,9 @@ export function openPeer(request: Join, receive: Receiver, lost: () => void) {
         }
         const channel = client.connect(hostKey(code), { reliable: true })
         link = channel
+        channel.on('iceStateChanged', (state) => {
+          if (current() && ready && state === 'disconnected' && !document.hidden) refresh()
+        })
         channel.on('open', () => {
           if (current() && ('code' in request || request.type === 'joinPublic'))
             sendTo(channel, { ...request, code })
@@ -659,10 +693,25 @@ export function openPeer(request: Join, receive: Receiver, lost: () => void) {
                   Number.isInteger(data.role) &&
                   /^guest-[A-Z2-9]{32}$/.test(data.token))
             ) {
-              clearTimeout(timeout)
               ready = true
             } else if (!validResponse(data, request.type === 'watch') || (!ready && data.type !== 'error')) {
               return fail('Invalid room data.')
+            }
+            // Welcome alone doesn't restore a turn. Keep the connection
+            // deadline until the first board, including when resuming.
+            if (data.type === 'state') {
+              if (data.probe !== undefined && (probeTimer === undefined || data.probe !== probe)) return
+              clearTimeout(timeout)
+              receivedState = true
+              if (data.probe === probe) {
+                clearTimeout(probeTimer)
+                probeTimer = undefined
+                // This ordered channel sent these strokes after the sync
+                // request. The host's snapshot predates them.
+                const ink = pendingInk
+                pendingInk = []
+                return receive(data, ink)
+              }
             }
             if (data.type === 'error' && data.fatal) {
               if (!ready && request.type === 'joinPublic') return search()
@@ -686,6 +735,9 @@ export function openPeer(request: Join, receive: Receiver, lost: () => void) {
         if (!current()) return
         // A failed incoming negotiation must not end an existing match.
         if (ready && host && (err.type === 'webrtc' || err.type === 'peer-unavailable')) return
+        // Signaling loss is followed by 'disconnected'. Established data
+        // channels can keep working while the host restores its listing.
+        if (ready && ['network', 'socket-error', 'socket-closed'].includes(err.type)) return
         if (ready || request.type === 'resume') return disconnected()
         if (err.type === 'peer-unavailable' || err.type === 'unavailable-id') {
           if (request.type === 'joinPublic') return search()
@@ -700,7 +752,24 @@ export function openPeer(request: Join, receive: Receiver, lost: () => void) {
         fail('Couldn’t reach the game service. Check your internet connection.')
       })
       client.on('disconnected', () => {
-        if (current()) disconnected()
+        if (!current()) return
+        if (!ready) return disconnected()
+        if (!host) {
+          if (!link?.open) return disconnected()
+          if (!document.hidden) refresh()
+          return
+        }
+        clearTimeout(signalRetry)
+        clearTimeout(signalDeadline)
+        signalRetry = window.setTimeout(() => {
+          if (!current() || !client.disconnected) return
+          signalDeadline = window.setTimeout(disconnected, 10_000)
+          try {
+            client.reconnect()
+          } catch {
+            disconnected()
+          }
+        }, 750)
       })
       client.on('close', () => {
         if (current()) disconnected()
@@ -712,13 +781,17 @@ export function openPeer(request: Join, receive: Receiver, lost: () => void) {
 
   queueMicrotask(request.type === 'joinPublic' ? search : dial)
   return {
+    refresh,
     save() {
       room?.save()
     },
     send(message: Request) {
       if (closed) return
       if (room) room.play(message)
-      else if (link?.open && ready) sendTo(link, message)
+      else if (link?.open && ready) {
+        if (probeTimer !== undefined && message.type === 'ink') pendingInk.push(message.ink)
+        sendTo(link, message)
+      }
       if (message.type === 'leave') close(true)
     },
     close() {
