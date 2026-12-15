@@ -1,6 +1,9 @@
 import { useId } from 'react'
-
-const base = import.meta.env.BASE_URL
+import logo from '../public/wordmark.svg?inline'
+import pencil from '../public/pencil.svg?inline'
+import planet from '../public/planet.svg?inline'
+import plane from '../public/plane.svg?inline'
+import ghost from '../public/ghost.svg?inline'
 
 export function Brand() {
   return (
@@ -8,7 +11,7 @@ export function Brand() {
       className="brand"
       width="624"
       height="140"
-      src={base + 'wordmark.svg'}
+      src={logo}
       fetchPriority="high"
       alt="Doodle Dash"
     />
@@ -80,8 +83,8 @@ export function Doodles() {
         </defs>
       </svg>
       <div className="flank left">
-        <img src={base + 'pencil.svg'} alt="" width="260" height="304" className="pencil" />
-        <img src={base + 'planet.svg'} alt="" width="206" height="143" className="planet" />
+        <img src={pencil} alt="" width="260" height="304" className="pencil" />
+        <img src={planet} alt="" width="206" height="143" className="planet" />
         <svg className="spark1" viewBox="0 0 58 60" fill="#ffdc4c">
           <use href={'#' + star} />
         </svg>
@@ -96,8 +99,8 @@ export function Doodles() {
         </svg>
       </div>
       <div className="flank right">
-        <img src={base + 'plane.svg'} alt="" width="232" height="195" className="plane" />
-        <img src={base + 'ghost.svg'} alt="" width="220" height="218" className="ghost" />
+        <img src={plane} alt="" width="232" height="195" className="plane" />
+        <img src={ghost} alt="" width="220" height="218" className="ghost" />
         <svg className="spark3" viewBox="0 0 58 60" fill="#ffdc4c">
           <use href={'#' + star} />
         </svg>

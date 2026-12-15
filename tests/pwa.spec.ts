@@ -2,6 +2,7 @@ import { expect, test } from '@playwright/test'
 import express from 'express'
 import { once } from 'node:events'
 import { readFile } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
 
 const root = process.env.PAGES_TEST ? process.env.VITE_BASE_PATH || '/doodle-dash/' : '/'
 
@@ -62,18 +63,17 @@ test('a Pages update waits for the game to end and reloads once when accepted', 
 
   // Isolate the worker on a fresh origin. Serve both releases from the same
   // build so neither the preview server nor the on-disk deployment changes.
-  const html = await readFile('dist/index.html', 'utf8')
-  const worker = await readFile('dist/sw.js', 'utf8')
+  const { html, worker, second, nextWorker } = await releases()
   let updated = false
   const app = express()
   app.get([root, root + 'index.html'], (_, res) => {
     res
       .set('Cache-Control', 'no-store')
       .type('html')
-      .send(updated ? html.replace('<body>', '<body data-release="second">') : html)
+      .send(updated ? second : html)
   })
   app.get(root + 'sw.js', (_, res) => {
-    res.set('Cache-Control', 'no-store').type('js').send(updated ? worker + '\n// second release' : worker)
+    res.set('Cache-Control', 'no-store').type('js').send(updated ? nextWorker : worker)
   })
   app.use(root, express.static('dist'))
   const server = app.listen(0, '127.0.0.1')
@@ -153,7 +153,88 @@ test('a Pages update waits for the game to end and reloads once when accepted', 
     await expect(sibling.getByPlaceholder('Player 1')).toHaveValue('Jo')
     await expect(otherPrompt).toHaveCount(0)
     await expect(sibling.getByRole('button', { name: 'Update now' })).toBeVisible()
+    // Another tab already activated the release. This tab should be able
+    // to accept it without a network connection or another controllerchange.
+    await page.context().setOffline(true)
+    await Promise.all([sibling.waitForEvent('load'), sibling.getByRole('button', { name: 'Update now' }).click()])
+    await expect(sibling.locator('body')).toHaveAttribute('data-release', 'second')
+    await expect(sibling.getByRole('button', { name: 'Start game' })).toBeVisible()
     await sibling.close()
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()))
+  }
+})
+
+// Build a second integrity-checked document without changing files on disk.
+async function releases() {
+  const html = await readFile('dist/index.html', 'utf8')
+  const worker = await readFile('dist/sw.js', 'utf8')
+  const original = /data-build="([^"]+)"/.exec(html)![1]
+  const second = html.replace(original, 'second').replace('<body>', '<body data-release="second">')
+  const integrity = (text: string) => 'sha256-' + createHash('sha256').update(text).digest('base64')
+  const nextWorker = worker.replace(original, 'second').replace(integrity(html), integrity(second))
+  return { html, worker, second, nextWorker }
+}
+
+test('empty workers and unverified pages cannot replace a working offline game', async ({ page }) => {
+  test.skip(process.env.PAGES_TEST !== '1', 'Uses the production Pages service worker')
+  const { html, worker, second, nextWorker } = await releases()
+  let script = worker
+  let served = html
+  const app = express()
+  app.get([root, root + 'index.html', root + 'play.html'], (_, res) => {
+    res.set('Cache-Control', 'no-store').type('html').send(served)
+  })
+  app.get(root + 'sw.js', (_, res) => {
+    res.set('Cache-Control', 'no-store').type('js').send(script)
+  })
+  app.use(root, express.static('dist'))
+  const server = app.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  try {
+    const address = server.address()
+    if (!address || typeof address === 'string') throw new Error('Expected a loopback port')
+    const prompt = page.getByRole('dialog', { name: 'Update available' })
+    const check = () => page.evaluate(async () => {
+      const registration = await navigator.serviceWorker.ready
+      await registration.update()
+      const worker = registration.installing
+      if (!worker) return registration.waiting?.state
+      return new Promise<string>((resolve) => {
+        worker.addEventListener('statechange', () => {
+          if (worker.state !== 'installing') resolve(worker.state)
+        })
+      })
+    })
+
+    await page.goto('http://127.0.0.1:' + address.port + root)
+    await page.waitForFunction(() => navigator.serviceWorker.controller?.state === 'activated')
+    await page.getByPlaceholder('Player 1').fill('Parker')
+    // Pages can return an empty script with a valid JavaScript MIME type.
+    script = ''
+    expect(await check()).toBe('installed')
+    await expect(prompt).toHaveCount(0)
+
+    // The new worker is genuine but every copy of the game is stale or empty.
+    script = nextWorker
+    expect(await check()).toBe('redundant')
+    served = ''
+    expect(await check()).toBe('redundant')
+    await expect(prompt).toHaveCount(0)
+    await page.reload()
+    await expect(page.getByPlaceholder('Player 1')).toHaveValue('Parker')
+
+    // Simulate Android resuming a tab that missed controllerchange.
+    await page.evaluate(() => {
+      navigator.serviceWorker.addEventListener('controllerchange', event => event.stopImmediatePropagation(), true)
+    })
+    served = second
+    await page.evaluate(() => window.dispatchEvent(new Event('online')))
+    await expect(prompt).toBeVisible({ timeout: 12_000 })
+    await Promise.all([page.waitForEvent('load'), page.getByRole('button', { name: 'Update now' }).click()])
+    await expect(page.locator('body')).toHaveAttribute('data-release', 'second')
+    await expect(page.getByPlaceholder('Player 1')).toHaveValue('Parker')
+    await expect(prompt).toHaveCount(0)
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()))
   }

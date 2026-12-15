@@ -5,6 +5,8 @@ import Board from './Board.tsx'
 import { ArtReplay, ReplayBadge } from './ArtReplay.tsx'
 import { hasReplay, replaySpeed } from './replay.ts'
 import { Face } from './Art.tsx'
+import ghost from '../public/ghost.svg?inline'
+import trophy from '../public/trophy.svg?inline'
 import { Modal } from './Panels.tsx'
 import { turnDuration, type Game } from './game.ts'
 import { TvInvite } from './Invite.tsx'
@@ -231,7 +233,7 @@ function Drawing({ game }: { game: Game }) {
         game.fun ? (
           <div className="tv-cue">
             <p className="big">Guess the word!</p>
-            <img src={import.meta.env.BASE_URL + 'ghost.svg'} alt="" />
+            <img src={ghost} alt="" />
           </div>
         ) : <p className="big">Guess the word!</p>
       ) : typeof seat === 'number' && seat < game.names.length ? (
@@ -343,7 +345,7 @@ export function Match({ game, exit }: { game: Game; exit: () => void }) {
       ) : phase === 'finished' ? (
         <>
           {seat === 'tv' || seat === 'mirror' ? (
-            <img className="tv-trophy" src={import.meta.env.BASE_URL + 'trophy.svg'} alt="Trophy" />
+            <img className="tv-trophy" src={trophy} alt="Trophy" />
           ) : (
             <Trophy className="trophy" size={76} fill="#ffda48" strokeWidth="1.8" />
           )}

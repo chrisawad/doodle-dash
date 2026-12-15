@@ -78,6 +78,10 @@ For frontend development, keep the server running on 3000 and use `npm run dev` 
 
 Open the HTTPS site in a full browser and choose **Install app**. On iOS, use Safari’s Share menu and select **Add to Home Screen**. After a successful first load, pass-and-play works offline. The live room, TV and casting features require a network.
 
+If an older copy gets stuck opening or updating, open the [recovery link](https://chrisawad.github.io/doodle-dash/play.html) online in the same browser profile. It opens the game from a separate address and keeps the original app identity, saved names and settings. Return to the installed app and reopen it. There is no need to clear site data.
+
+The game, styles, fonts and drawing assets ship together in the HTML. The worker keeps the last complete version available while it checks for updates. It verifies a new document against the build’s SHA-256 before offering it. The Pages workflow checks the live responses against the tested files after deployment, including the root and the recovery copy.
+
 ## TV options with the Node server
 
 **Chromecast** works in a compatible Chrome browser on Android or desktop on the same Wi-Fi as the receiver. From the game, select **Cast to TV → Choose Chromecast** and select a TV. The app uses Google's Web Sender SDK and Default Media Receiver to play an on-demand 720p H.264 HLS feed. Expect a few seconds of video buffering. The TV must be able to fetch the stream over HTTPS without a browser sign-in page. The receiver sees a temporary unguessable media URL. Only the artist can see the secret before the result.

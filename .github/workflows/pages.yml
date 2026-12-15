@@ -15,6 +15,8 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
+    outputs:
+      hashes: ${{ steps.files.outputs.hashes }}
     permissions:
       contents: read
       pages: read
@@ -42,6 +44,18 @@ jobs:
         run: npm run test:pages
         env:
           VITE_BASE_PATH: ${{ steps.pages.outputs.base_path }}/
+      - name: Record the tested files
+        id: files
+        working-directory: dist
+        run: |
+          for file in index.html sw.js manifest.webmanifest; do
+            test -s "$file" || { echo "::error::Missing or empty $file"; exit 1; }
+          done
+          {
+            echo 'hashes<<END_FILES'
+            find . -type f ! -path '*/.*' -exec sha256sum {} +
+            echo END_FILES
+          } >> "$GITHUB_OUTPUT"
       - uses: actions/upload-pages-artifact@7b1f4a764d45c48632c6b24a0339c27f5614fb0b # v4
         with:
           path: dist
@@ -60,16 +74,36 @@ jobs:
       - name: Deploy Pages
         id: deployment
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5
-      - name: Check the published game and install manifest
+      - name: Verify published bytes against the tested build
+        timeout-minutes: 6
+        shell: bash
         env:
           SITE_URL: ${{ steps.deployment.outputs.page_url }}
+          HASHES: ${{ needs.build.outputs.hashes }}
         run: |
-          for attempt in {1..12}; do
-            if curl -fsSL --max-time 15 "${SITE_URL%/}/" | grep -Fq '<title>Doodle Dash' &&
-               curl -fsSL --max-time 15 "${SITE_URL%/}/manifest.webmanifest" | grep -Fq 'Doodle Dash'; then
-              exit 0
-            fi
-            sleep 5
+          set -u
+          base=${SITE_URL%%[?#]*}
+          declare -A pending
+          while read -r hash file; do
+            pending["${file#*./}"]=$hash
+          done <<< "${HASHES:?Missing tested file hashes}"
+          # The app opens / and the offline installer requests /index.html.
+          pending[/]=${pending[index.html]}
+          body="$RUNNER_TEMP/pages-response"
+          for attempt in {1..10}; do
+            for file in "${!pending[@]}"; do
+              if curl -fsSL --compressed --max-time 15 "${base%/}/${file%/}" -o "$body"; then
+                if [[ -s "$body" && $(sha256sum "$body") == "${pending[$file]} "* ]]; then
+                  unset 'pending[$file]'
+                  continue
+                fi
+                echo "::warning::$file returned $(wc -c < "$body") bytes with an unexpected SHA-256 on attempt $attempt."
+              else
+                echo "::warning::Failed to download $file on attempt $attempt."
+              fi
+            done
+            if (( ${#pending[@]} == 0 )); then exit 0; fi
+            if (( attempt < 10 )); then sleep 5; fi
           done
-          echo "::error::Could not verify the published game and install manifest."
+          echo "::error::Published files still differ from the tested build: ${!pending[*]}"
           exit 1

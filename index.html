@@ -7,11 +7,24 @@
     <meta name="description" content="Choose a secret word, draw a clue and race the clock. Play Doodle Dash on one phone or two, with a live TV view." />
     <link rel="icon" type="image/png" href="%BASE_URL%icon-192.png" />
     <link rel="apple-touch-icon" href="%BASE_URL%icon-192.png" />
-    <link rel="preload" as="image" href="%BASE_URL%wordmark.svg" />
     <title>Doodle Dash · Draw &amp; guess</title>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <div style="padding:20vh 16px;text-align:center;font:600 18px system-ui;color:#202031">
+        <p role="status">Opening Doodle Dash…</p>
+        <p id="retry" hidden>Taking too long? <a href="%BASE_URL%play.html">Try again</a></p>
+      </div>
+    </div>
+    <script>
+      // A separate entry point can bypass a stale document in older installations.
+      const retry = document.getElementById('retry')
+      retry.querySelector('a').href += location.search + location.hash
+      setTimeout(() => { retry.hidden = false }, 8000)
+      if (location.pathname === '%BASE_URL%play.html' || location.pathname === '%BASE_URL%index.html') {
+        history.replaceState(history.state, '', '%BASE_URL%' + location.search + location.hash)
+      }
+    </script>
     <noscript>Turn on JavaScript to play Doodle Dash.</noscript>
     <script type="module" src="./src/main.tsx"></script>
   </body>
