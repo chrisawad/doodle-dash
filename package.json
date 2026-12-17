@@ -13,6 +13,7 @@
     "test:pages": "PAGES_TEST=1 playwright test tests/install.spec.ts tests/kids-choice.spec.ts tests/game.spec.ts tests/names.spec.ts tests/public.spec.ts tests/group.spec.ts tests/pwa.spec.ts tests/launch.spec.ts tests/wake.spec.ts tests/relay.spec.ts tests/cast-receiver.spec.ts"
   },
   "dependencies": {
+    "@chrisawad/multiplayer": "github:chrisawad/Tic-Tac-Toe#2bbcbc818d911da6bfd7590dccb96f2b6455c509::path:src/multiplayer",
     "@fontsource-variable/nunito": "^5.2.0",
     "@fontsource/fredoka": "^5.2.0",
     "@napi-rs/canvas": "^0.1.80",

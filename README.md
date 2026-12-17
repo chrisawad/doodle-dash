@@ -33,7 +33,7 @@ When a new version has downloaded, **Update available** appears on the setup scr
 
 This site is built by the workflow in `.github/workflows/pages.yml`. In the repository’s **Settings → Pages**, select **GitHub Actions** as the publishing source. A push to `main` or a manual run of **Deploy Doodle Dash to GitHub Pages** installs pinned dependencies, tests the game, builds the PWA, verifies the production files in Chromium and deploys only `dist/`. The workflow obtains the path from GitHub Pages, so invite links, the service worker and the manifest stay within the project site.
 
-For a local check of the published layout, use Node.js 24 and npm on Linux or macOS.
+For a local check of the published layout, use Node.js 24 and npm with Git subdirectory support (tested with npm 11.21.3) on Linux or macOS. The lockfile pins the multiplayer package to a specific commit.
 
 ```sh
 npm ci
@@ -48,13 +48,15 @@ The Pages tests use a local signaling fixture and Chromium’s WebRTC data chann
 
 ### Live rooms on Pages
 
+The static client uses [@chrisawad/multiplayer](https://github.com/chrisawad/Tic-Tac-Toe/tree/main/src/multiplayer) through `createGroupMultiplayer`. The package owns matchmaking, player and viewer connections, seat recovery, host handoff and relay access. [Doodle Dash’s adapter](src/peer.ts) supplies the game rules, prompt filtering, drawing limits and saved board format. The game keeps the original room addresses, public settings keys and resume tokens so older installs can join or update during a game.
+
 The host phone keeps the game state and timer. PeerJS Cloud introduces the browsers, which exchange moves over encrypted WebRTC data channels. Public discovery supports eight simultaneous waiting hosts per site for each combination of game settings. A waiting slot carries only a room code and is released on match or departure. Private hosts and TV sessions never advertise. Network addresses and connection metadata are visible to the signaling infrastructure and peers. Restrictive networks can prevent a direct connection. Pass & play works offline.
 
 ### Backup connection
 
 Phones and browser TVs try a direct connection first. If the host answers but the network blocks the connection, both screens can complete **Verify to connect**. The game then tries an encrypted WebRTC connection through Cloudflare TURN. A returning player keeps their saved seat and score. If you cancel verification during a reconnect, use **Retry now** when both screens are ready. Offline Pass & play and direct Chromecast need no relay.
 
-The Pages workflow uses the public Actions variable `TURN_WORKER_URL` for `VITE_TURN_WORKER_URL`. Doodle Dash shares the [Tic-Tac-Toe relay service](https://github.com/ChrisAwad/Tic-Tac-Toe/tree/main/turn-worker) with Boxes. The game adapts its v1 admission protocol to give each host–guest pair a separate verification, including new players and browser TVs. A returning guest proves possession of their saved seat without putting the token in signaling or Worker requests. Each browser keeps its own temporary credentials in memory. The TURN key and Turnstile secret stay on the Worker.
+The Pages workflow uses the public Actions variable `TURN_WORKER_URL` for `VITE_TURN_WORKER_URL`. Doodle Dash shares the [Tic-Tac-Toe relay service](https://github.com/ChrisAwad/Tic-Tac-Toe/tree/main/turn-worker) with Boxes. The shared package uses the v1 admission protocol for each link, including returning players and browser TVs. A host can request seven guests and a TV in one minute. If a shared address reaches the credential limit, the game waits one minute and requests a fresh verification once. The host sees one prompt at a time. A returning guest proves possession of their saved seat without putting the token in signaling or Worker requests. Each browser keeps its own temporary credentials in memory. The TURN key and Turnstile secret stay on the Worker.
 
 For a separate deployment, configure the Worker's allowed origin and the Turnstile hostname for your site. Leave the URL unset to use the standard PeerJS configuration. For the isolated browser tests set `VITE_TURN_WORKER_URL=https://relay.example` in the environment of both the build and test commands. The tests intercept the Worker and verification requests and use local WebRTC channels.
 
@@ -70,7 +72,7 @@ The game saves progress in the tab. If the tab closes, the game can restore a co
 
 The browser TV view works without additional configuration. Open the TV view on desktop Chrome and cast the TV tab to your Chromecast. The artist can keep drawing on their phone.
 
-To launch the TV view directly from a phone, register a **Custom Web Receiver** with Google Cast using the public site's `receiver.html` URL, including the repository subpath. Set **Settings → Secrets and variables → Actions → Variables → CAST_APP_ID** to its public receiver app ID, then rerun the Pages workflow. Follow Google's receiver testing and publishing process for the intended devices. The sender sends the public board, timer and scores directly to the receiver. The default Pages build leaves this option off until a receiver is registered. GitHub Actions is only used for testing and deployment.
+To launch the TV view directly from a phone, register a **Custom Web Receiver** with Google Cast using the public site's `receiver.html` URL, including the repository subpath. Set **Settings → Secrets and variables → Actions → Variables → CAST_APP_ID** to its public receiver app ID, then rerun the Pages workflow. Follow Google's receiver testing and publishing process for the intended devices. The sender sends the public board, timer and scores directly to the receiver. Game sounds go to the TV while casting. Kids mode speech stays local. The receiver allows up to 700 milliseconds for its audio output to resume, and discards muted or superseded sounds. The default Pages build leaves this option off until a receiver is registered. GitHub Actions is only used for testing and deployment.
 
 ## Run the alternative Node server locally
 

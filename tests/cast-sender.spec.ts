@@ -34,6 +34,8 @@ test('the sender loads the room’s live video, then disconnects the receiver', 
         CastContext: { getInstance: () => context },
         CastContextEventType: { SESSION_STATE_CHANGED: 'sessionstatechanged' }
       }}
+      // Chromium's headless shell omits the chrome namespace.
+      window.chrome ??= {}
       window.chrome.cast = {
         AutoJoinPolicy: { ORIGIN_SCOPED: 'origin_scoped' },
         media: {
@@ -58,6 +60,7 @@ test('the sender loads the room’s live video, then disconnects the receiver', 
   const code = await page.locator('.room-code').textContent()
   const blocked = await request.post('/cast/' + code, { headers: { Origin: 'https://receiver.example' } })
   expect(blocked.status()).toBe(403)
+  await expect(page.getByRole('button', { name: 'Choose Chromecast', exact: true })).toBeEnabled()
   const posted = page.waitForResponse(
     (res) => res.url() === app.origin + '/cast/' + code && res.request().method() === 'POST',
   )

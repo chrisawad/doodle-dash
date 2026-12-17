@@ -1,4 +1,7 @@
 FROM node:24-bookworm-slim AS build
+# npm needs Git to resolve the pinned multiplayer subdirectory.
+RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
 WORKDIR /game
 COPY package.json package-lock.json ./
 RUN npm ci
