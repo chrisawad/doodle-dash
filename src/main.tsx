@@ -49,13 +49,16 @@ function savedDrawingSide(): DrawingSide {
 function Reconnecting() {
   const { rejoin, seat } = useSession()
   if (!rejoin) return null
-  const { code, attempt, phase, canReload } = rejoin
-  const busy = phase === 'manual' || phase === 'syncing' || phase === 'relay'
+  const { code, attempt, phase, canReload, publicLobby } = rejoin
+  const busy = phase === 'manual' || phase === 'syncing' || phase === 'relay' || phase === 'matching'
   const active = busy || phase === 'trying'
-  const looking = seat === 0
-    ? 'Restoring your room so the other players can reconnect.'
-    : 'Looking for the host. Keep Doodle Dash open on both devices.'
+  const looking = publicLobby
+    ? 'Trying your original invite first.'
+    : seat === 0
+      ? 'Restoring your room so the other players can reconnect.'
+      : 'Looking for the host. Keep Doodle Dash open on both devices.'
   const message = {
+    matching: 'Looking for another player with the same settings. If no one is waiting, you’ll get a new invite.',
     relay: 'Waiting for both screens to finish verifying the backup connection.',
     paused: rejoin.reason,
     offline: 'Your phone appears offline. Check your connection or try again now.',
@@ -64,13 +67,13 @@ function Reconnecting() {
     trying: looking,
     manual: looking,
   }[phase]
-  const label = { relay: 'Connecting…', manual: 'Retrying…', syncing: 'Syncing…' }
+  const label = { relay: 'Connecting…', manual: 'Retrying…', syncing: 'Syncing…', matching: 'Finding a game…' }
   return (
     <section className="panel center reconnect">
-      <h2>Reconnecting to your room…</h2>
+      <h2>{publicLobby ? 'Reopening your public game…' : 'Reconnecting to your room…'}</h2>
       <div className="rejoin-attempt">
         {active && <progress aria-label="Connecting" />}
-        Room {code}{attempt > 0 && ` · Attempt ${attempt}`}
+        {publicLobby ? 'Public game' : `Room ${code}`}{attempt > 0 && ` · Attempt ${attempt}`}
       </div>
       <p id="rejoin-message" role="status">{message}</p>
       <button className="btn primary" aria-describedby="rejoin-message" aria-disabled={busy} onClick={retryRoom}>
@@ -88,7 +91,7 @@ function Reconnecting() {
 }
 
 function App() {
-  const { game, seat, strokes, viewers, status, tvStatus, error, players, code, invite } = useSession()
+  const { game, seat, strokes, viewers, status, tvStatus, error, players, code, invite, rejoin } = useSession()
   const setup = useRef<() => SetupDraft>(null)
   const [draft, setDraft] = useState(castRestart?.draft)
   const [mode, select] = useState<SetupDraft['mode']>(
@@ -115,7 +118,7 @@ function App() {
   const inGame = !!game || seat !== null || status === 'reconnecting'
   const reconnecting = status === 'reconnecting'
   const drawing = !reconnecting && (game?.phase === 'drawing' || (watching && hasReplay(game, strokes)))
-  const invitation = watching ? invite : typeof seat === 'number' ? code : ''
+  const invitation = watching ? invite : typeof seat === 'number' && !rejoin?.publicLobby ? code : ''
   const missing = game?.names.filter((_, i) => players[i] === false) ?? []
   const group = game && game.names.length + (game.queue?.length ?? 0) > 2
   const back = () => {
@@ -138,6 +141,9 @@ function App() {
     if (inGame || mode === 'join' || mode === 'watch') heading.current?.focus()
     window.scrollTo(0, 0)
   }, [game?.phase, seat, mode === 'join', mode === 'watch'])
+  useEffect(() => {
+    if (!invitation && overlay === 'invite') show(null)
+  }, [invitation, overlay])
   const close = () => show(null)
   return (
     <div
@@ -197,6 +203,7 @@ function App() {
             className="top-btn qr-button"
             onClick={() => show('invite')}
             aria-label="Show QR code"
+            aria-haspopup="dialog"
           >
             <QrCode />
             <span>QR</span>
@@ -276,7 +283,7 @@ function App() {
             <p>Waiting for the players…</p>
           </section>
         ) : seat === 0 ? (
-          <Waiting />
+          <Waiting showInvite={() => show('invite')} />
         ) : (
           <Setup
             ref={setup}
@@ -289,7 +296,7 @@ function App() {
           />
         )}
         {watching && !drawing && game?.phase !== 'result' && <TvInvite />}
-        {casting && typeof seat === 'number' && <CastInvite code={code} />}
+        {casting && typeof seat === 'number' && invitation && <CastInvite code={invitation} />}
         <UpdatePrompt
           enabled={
             !inGame &&

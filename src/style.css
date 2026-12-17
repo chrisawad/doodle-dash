@@ -2094,12 +2094,16 @@
   }
 }
 
-/* Keep both ways back into the room within reach on short screens. */
+/* Keep lobby invitations and retries within reach on short screens. */
 @media (max-height: 640px) {
-  .app:has(.reconnect) main > h1 {
+  .app:has(.reconnect, .public-lobby) main > h1 {
     width: min(185px, 65%);
   }
-  .reconnect {
+  .public-badge {
+    box-sizing: border-box;
+    padding: 9px;
+  }
+  .reconnect, .public-lobby {
     gap: 12px;
     padding-block: 16px 18px;
   }
@@ -2109,17 +2113,17 @@
   }
 }
 @media (orientation: landscape) and (min-width: 520px) and (max-height: 540px) {
-  .app:has(.reconnect) {
+  .app:has(.reconnect, .public-lobby) {
     padding-block: max(64px, calc(env(safe-area-inset-top) + 54px)) max(10px, env(safe-area-inset-bottom));
     align-content: center;
     grid-template-rows: auto;
   }
-  .app:has(.reconnect) .utility {
+  .app:has(.reconnect, .public-lobby) .utility {
     position: absolute;
     top: max(8px, env(safe-area-inset-top));
     inset-inline: 14px;
   }
-  .app:has(.reconnect) main > h1 {
+  .app:has(.reconnect, .public-lobby) main > h1 {
     position: absolute;
     top: max(11px, env(safe-area-inset-top));
     width: min(170px, calc(100% - 405px));
@@ -2140,6 +2144,18 @@
   .reconnect .btn {
     min-height: 48px;
     font-size: 1.18rem;
+  }
+  .public-lobby {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 8px 14px;
+    padding: 14px 20px 17px;
+  }
+  .public-lobby .public-badge {
+    grid-row: 1 / 3;
+  }
+  .public-lobby > :is(p:not(.waiting), button) {
+    grid-column: 1 / -1;
   }
 }
 

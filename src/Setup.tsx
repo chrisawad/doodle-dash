@@ -7,6 +7,7 @@ import {
   KeyRound,
   LockKeyhole,
   Globe,
+  QrCode,
   PartyPopper,
   Trophy,
   Copy,
@@ -105,17 +106,24 @@ export function CopyLink({ href, label = 'Copy link' }: { href: string; label?: 
     </>
   )
 }
-export function Waiting() {
-  const { code, isPublic } = useSession()
+export function Waiting({ showInvite }: { showInvite: () => void }) {
+  const { code, isPublic, newInvite } = useSession()
   if (isPublic) {
     return (
-      <section className="panel center">
+      <section className="panel center public-lobby">
         <Globe className="public-badge" aria-hidden="true" />
         <h2>Public game</h2>
         <p className="waiting" role="status">
           Waiting for another player…
         </p>
-        <p>Your game is open. Keep this screen open for someone with the same settings, or tap Leave.</p>
+        <p>
+          {newInvite
+            ? 'Your invite changed. Show the new QR code or send a fresh link.'
+            : 'Keep this screen open to find a match, or invite a friend.'}
+        </p>
+        <button type="button" className="btn primary" aria-haspopup="dialog" onClick={showInvite}>
+          <QrCode aria-hidden="true" /> Show QR code
+        </button>
       </section>
     )
   }

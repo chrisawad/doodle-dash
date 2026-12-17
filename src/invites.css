@@ -20,6 +20,32 @@
 .invite-card p {
   font-weight: 750;
 }
+/* Keep the entire code in view when scanning a phone held sideways. */
+@media (orientation: landscape) and (min-width: 520px) and (max-height: 540px) {
+  .modal:has(.invite-card > svg) {
+    width: min(calc(100% - 38px), 560px);
+    padding: 8px 20px 16px;
+    max-block-size: calc(100dvh - 28px);
+  }
+  .modal:has(.invite-card) .modal-head {
+    margin-block-end: 4px;
+  }
+  .invite-card:has(> svg) {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr);
+    align-items: center;
+    gap: 6px 14px;
+  }
+  .invite-card > svg {
+    grid-area: 1 / 1 / 4 / 2;
+    width: min(100%, 58dvh);
+  }
+  .invite-card > p:first-child {
+    margin: 0;
+  }
+  .invite-card > .quiet ~ * {
+    grid-column: 1 / -1;
+  }
+}
 .utility .qr-button {
   background: var(--yellow);
 }

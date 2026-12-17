@@ -37,6 +37,155 @@ async function oneHardRound(page: Page, nickname: string) {
   await press(page, 'Fewer rounds')
 }
 
+// Simulate a phone suspending both sockets. The signaling service can keep
+// the previous room registration longer than the browser keeps its socket.
+async function suspendHost(page: Page, holdCode = false) {
+  const code: string = await page.evaluate(() => JSON.parse(sessionStorage.getItem('dd-seat')!).code)
+  let attempts = 0
+  if (holdCode) {
+    await page.context().routeWebSocket(url => holdCode && url.searchParams.get('id') === 'doodle-dash-v1-' + code, socket => {
+      attempts++
+      socket.send(JSON.stringify({ type: 'ID-TAKEN' }))
+    })
+  }
+  await page.evaluate(() => {
+    Object.defineProperty(document, 'hidden', { configurable: true, value: true })
+    document.dispatchEvent(new Event('visibilitychange'))
+    Object.defineProperty(navigator, 'onLine', { configurable: true, value: false })
+    window.dispatchEvent(new Event('offline'))
+  })
+  await expect(page.getByText(/appears offline/)).toBeVisible()
+  return {
+    code,
+    attempts: () => attempts,
+    release: () => { holdCode = false },
+    wake: () => page.evaluate(() => {
+      Object.defineProperty(navigator, 'onLine', { configurable: true, value: true })
+      Object.defineProperty(document, 'hidden', { configurable: true, value: false })
+      document.dispatchEvent(new Event('visibilitychange'))
+      window.dispatchEvent(new Event('online'))
+    }),
+  }
+}
+
+test('a lone public host can find a matching player after sleep when the old code stays occupied', async ({
+  page, browser, baseURL,
+}) => {
+  test.skip(!pages, 'Requires the Pages signaling service')
+  test.setTimeout(45_000)
+  const other = await browser.newPage({ ...phone, baseURL })
+  try {
+    await Promise.all([setup(page), setup(other)])
+    await Promise.all([oneHardRound(page, 'Fern'), oneHardRound(other, 'Maple')])
+    await joinAndWait(page)
+    const suspended = await suspendHost(page, true)
+    expect(suspended.attempts()).toBe(0)
+    await page.clock.install()
+    await suspended.wake()
+    const waiting = page.getByText(/No answer yet/)
+    await expect(waiting).toBeVisible()
+    // Put the game down again while a retry is scheduled. It must not pair
+    // with another player until the host is back.
+    await page.evaluate(() => {
+      Object.defineProperty(document, 'hidden', { configurable: true, value: true })
+      document.dispatchEvent(new Event('visibilitychange'))
+    })
+    await page.clock.fastForward(2000)
+    await joinAndWait(other)
+    await expect(waiting).toBeVisible()
+    expect(suspended.attempts()).toBe(1)
+    await suspended.wake()
+    await expect(page.getByText('Maple is picking a word…')).toBeVisible({ timeout: 14_000 })
+    await expect(other.locator('.scores li > span')).toHaveText(['Maple', 'Fern'])
+    await expect(page.locator('.round-tag')).toContainText(/Round 1 of 1.*hard/i)
+    expect(await page.evaluate(code => sessionStorage.getItem('doodle-dash-v1-' + code), suspended.code)).toBeNull()
+    await page.reload()
+    await expect(page.getByText('Maple is picking a word…')).toBeVisible({ timeout: 10_000 })
+    await solveTurn(other, page, 'Fern')
+  } finally {
+    await other.close()
+  }
+})
+
+test('an empty public lobby replaces an unavailable QR invite and accepts the new link', async ({
+  page: host, browser, baseURL,
+}) => {
+  test.skip(!pages, 'Requires the Pages signaling service')
+  test.setTimeout(45_000)
+  const guest = await browser.newPage({ ...phone, baseURL })
+  try {
+    await Promise.all([setup(host), setup(guest)])
+    await host.evaluate(() => Object.defineProperty(navigator, 'clipboard', { value: undefined }))
+    await enterPublic(host, 'Fern')
+    await joinAndWait(host)
+    const open = host.getByRole('main').getByRole('button', { name: 'Show QR code' })
+    const shortcut = host.getByRole('banner').getByRole('button', { name: 'Show QR code' })
+    const dialog = host.getByRole('dialog', { name: 'Invite players' })
+    await expect(shortcut).toBeVisible()
+    await expect(open).toBeInViewport({ ratio: 1 })
+    await open.press('Enter')
+    await expect(dialog.locator('svg title')).toHaveText('Scan to join')
+    const original = await dialog.locator('.room-code').innerText()
+    const suspended = await suspendHost(host, true)
+    await expect(dialog).toHaveCount(0)
+    await expect(shortcut).toHaveCount(0)
+    await suspended.wake()
+    await expect(host.getByText(/Your invite changed/)).toBeVisible({ timeout: 15_000 })
+    await open.click()
+    const code = await dialog.locator('.room-code').innerText()
+    expect(code).not.toBe(original)
+    await press(host, 'Copy invite link')
+    const href = await dialog.locator('.url').innerText()
+    expect(href).toBe(new URL(root + '?join=' + code + '&invite=1', host.url()).href)
+    await press(host, 'Close')
+    await shortcut.click()
+    await expect(dialog.locator('.room-code')).toHaveText(code)
+    await press(host, 'Close')
+    await guest.goto(href)
+    await guest.getByPlaceholder('Enter your name').fill('Pine')
+    await press(guest, 'Join game')
+    await expect(guest.getByText('Fern is picking a word…')).toBeVisible()
+    await expect(host.locator('.scores li > span')).toHaveText(['Fern', 'Pine'])
+  } finally {
+    await guest.close()
+  }
+})
+
+test('a public host keeps a usable invite after sleep and never rematches a started game', async ({
+  page: host, browser, baseURL,
+}) => {
+  test.skip(!pages, 'Requires the Pages signaling service')
+  test.setTimeout(45_000)
+  const guest = await browser.newPage({ ...phone, baseURL })
+  try {
+    await Promise.all([setup(host), setup(guest)])
+    await Promise.all([oneHardRound(host, 'Fern'), oneHardRound(guest, 'Pine')])
+    await joinAndWait(host)
+    const ticket = () => host.evaluate(() => sessionStorage.getItem('dd-seat'))
+    const original = await ticket()
+    const waiting = await suspendHost(host)
+    await waiting.wake()
+    await expect(host.getByText('Waiting for another player…')).toBeVisible()
+    expect(await ticket()).toBe(original)
+    await press(guest, 'Join public game')
+    await expect(guest.getByText('Fern is picking a word…')).toBeVisible({ timeout: 12_000 })
+    await solveTurn(host, guest, 'Pine')
+    const scores = await host.locator('.scores b').allTextContents()
+    const active = await suspendHost(host, true)
+    // With the in-memory board gone, the saved match must still be protected.
+    await host.reload()
+    await expect.poll(active.attempts, { timeout: 8_000 }).toBeGreaterThanOrEqual(2)
+    active.release()
+    await expect(host.getByText('Pine guessed it!')).toBeVisible({ timeout: 12_000 })
+    await expect(guest.getByText(/Waiting for .* to reconnect/)).toHaveCount(0, { timeout: 12_000 })
+    expect(await ticket()).toBe(original)
+    await expect(host.locator('.scores b')).toHaveText(scores)
+    await expect(host.locator('.scores li > span')).toHaveText(['Fern', 'Pine'])
+  } finally {
+    await guest.close()
+  }
+})
+
 test('a public search ignores a private host and leaves its code usable', async ({
   page,
   browser,

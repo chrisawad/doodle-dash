@@ -1,5 +1,6 @@
-import type { Game } from './game.ts'
-import type { Join, Stroke } from './protocol.ts'
+import type { GroupSave } from '@chrisawad/multiplayer/group'
+import { TURN_SECONDS, type Game } from './game.ts'
+import type { DoodleRoom, Join, Stroke } from './protocol.ts'
 
 type Seat = Extract<Join, { type: 'resume' }>
 type Local = { game: Game; strokes: Stroke[] }
@@ -31,6 +32,19 @@ export function read<T>(key: string): T | null {
   } catch {
     return null
   }
+}
+
+// A waiting public host can search again if the service still holds the old
+// registration. Never move a private room, a guest, or an existing match.
+export function waitingPublicSearch(seat: Join): Extract<Join, { type: 'joinPublic' }> | undefined {
+  if (seat.type !== 'resume' || !seat.token.startsWith('host-')) return
+  const saved = read<GroupSave<DoodleRoom>>('doodle-dash-v1-' + seat.code)
+  if (!saved || saved.code !== seat.code || saved.token !== seat.token ||
+      saved.setup?.type !== 'create' || saved.setup.public !== true ||
+      saved.game !== null || !Array.isArray(saved.guests) || saved.guests.length) return
+  // Only these public fields may be sent to another host.
+  const { name, difficulty, rounds, turnSeconds = TURN_SECONDS } = saved.setup
+  return { type: 'joinPublic', name, difficulty, rounds, turnSeconds }
 }
 
 // In-memory recovery works during a network drop, but cannot survive a reload.
