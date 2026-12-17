@@ -246,6 +246,17 @@
     const phase = game && game.phase
     const result = phase === 'result'
     const finished = phase === 'finished'
+    // Only the correct guesser and the artist earned points this turn.
+    const guesser = result && game.correct && !fun
+      ? game.earned.findIndex((points, i) => i !== game.turn % game.names.length && points > 0) : -1
+    const banner = byId('round-winner')
+    if (banner) {
+      const name = guesser < 0 ? '' : game.names[guesser]
+      banner.hidden = !name
+      byId('guesser').textContent = name ? name + ' guessed it!' : ''
+      byId('guesser').className = name.length > 10 ? 'long' : ''
+      byId('bonus').textContent = name ? '+' + game.earned[guesser] + ' pts' : ''
+    }
     const replay = (phase === 'handoff' || phase === 'choose') && game.turn > 0 &&
       snapshot.some(({ color }) => color.toLowerCase() !== '#ffffff')
     const speed = replay && [1, 2, 4, 8, 16].includes(game.replaySpeed) ? game.replaySpeed : 8
@@ -293,7 +304,7 @@
       prompt.textContent = 'Waiting for the players…'
       return
     }
-    const outcome = game.correct ? 'Guessed it!' : fun && game.revealed ? 'The word was' : 'Time’s up!'
+    const outcome = guesser >= 0 || (fun && game.revealed) ? 'The word was' : game.correct ? 'Guessed it!' : 'Time’s up!'
     const next = fun ? (phase === 'choose' ? 'Choosing a secret word…' : 'Pass to the next artist')
       : game.names[game.turn % game.names.length] + ' is picking a word…'
     byId('status').textContent = finished ? 'Final scores' : result ? outcome : drawing ? 'Guess the word!' :
@@ -325,6 +336,7 @@
     for (const i of order) {
       const row = document.createElement('div')
       row.className = finished && scores[i] === high ? 'card champion' : !finished && i === artist ? 'card artist' : 'card'
+      if (i === guesser) row.classList.add('guesser')
       const label = document.createElement('dt')
       const points = document.createElement('dd')
       const avatar = svg('svg')

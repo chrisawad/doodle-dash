@@ -205,6 +205,25 @@ test('matching public games use custom settings and stop matching once play begi
     await expect(guest.getByText('Final scores')).toBeVisible()
     await expect(host.locator('.scores b')).toHaveText([/^\d{3} pts$/, /^\d{3} pts$/])
     await expect(guest.locator('.scores b')).toHaveText(await host.locator('.scores b').allTextContents())
+    await expect(guest.getByRole('button', { name: 'Change game settings' })).toHaveCount(0)
+    await press(host, 'Change game settings')
+    const dialog = host.getByRole('dialog', { name: 'Next game' })
+    await expect(dialog.locator('#hard')).toBeChecked()
+    await expect(dialog.locator('#rounds')).toHaveText('1')
+    await expect(dialog.locator('#seconds')).toHaveValue('150')
+    await dialog.locator('label[for=medium]').click()
+    await press(host, 'Close')
+    await expect(host.getByText('Final scores')).toBeVisible()
+    await press(host, 'Change game settings')
+    await expect(dialog.locator('#hard')).toBeChecked()
+    await dialog.locator('label[for=easy]').click()
+    await press(host, 'Start next game')
+    for (const view of [host, guest]) {
+      await expect(view.locator('.round-tag')).toContainText(/Round 1 of 1.*easy/i)
+      await expect(view.locator('.scores li > span')).toHaveText(['Oak', 'Pine'])
+      await expect(view.locator('.scores b')).toHaveText(['0 pts', '0 pts'])
+    }
+    await expect(other.getByText('Waiting for another player…')).toBeVisible()
   } finally {
     await Promise.all([guest.close(), other.close()])
   }

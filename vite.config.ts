@@ -81,6 +81,11 @@ export default defineConfig({
       includeManifestIcons: false, // Already covered by the PNG glob below.
       manifest: {
         id: base,
+        related_applications: [{
+          platform: 'webapp',
+          url: base + 'manifest.webmanifest',
+          id: new URL(base, 'https://chrisawad.github.io').href,
+        }],
         name: 'Doodle Dash',
         short_name: 'Doodle Dash',
         description: 'Draw a secret word and race the clock to guess it with a friend.',

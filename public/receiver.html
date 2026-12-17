@@ -41,6 +41,25 @@
         background: white;
       }
       section { display: grid; place-items: center; position: relative; aspect-ratio: 4 / 3; overflow: hidden }
+      #stage { min-width: 0 }
+      #round-winner:not([hidden]) {
+        display: flex; align-items: center; justify-content: center; gap: 1.8vmin;
+        width: fit-content; max-width: 100%; box-sizing: border-box;
+        margin: 0 auto 2.2vmin; padding: 1.15vmin 2.2vmin;
+        background: repeating-linear-gradient(-50deg, #ffffff26 0 1.4vmin, transparent 1.4vmin 3vmin), #ffda48;
+        box-shadow: .35vmin .7vmin var(--ink);
+      }
+      #round-winner:not([hidden]) + section { max-width: 101vmin; margin: auto }
+      #round-winner svg { width: 6.5vmin; flex: none; transform: rotate(-12deg) }
+      #guesser { margin: 0; font-size: 5.35vmin; font-weight: 1000; letter-spacing: -.035em; text-wrap: balance }
+      #guesser.long { font-size: 4.2vmin }
+      #bonus {
+        white-space: nowrap; background: #91e5ca; border: .36vmin solid; border-radius: 5vmin;
+        font-size: 3.1vmin; padding: .45vmin 1.35vmin; transform: rotate(3deg);
+      }
+      @media (prefers-reduced-motion: no-preference) {
+        #round-winner:not([hidden]) { animation: cheer .55s ease-out }
+      }
       #celebration:not([hidden]) {
         display: flex;
         flex-direction: column;
@@ -171,6 +190,8 @@
       }
       dl .artist { background: #e1d6ff }
       dl .champion { background: #ffda48 }
+      dl .guesser { background: #ffda48 }
+      .guesser .role { color: var(--ink); background: #fff9eb }
       dt {
         text-align: left; position: relative;
         overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
@@ -231,7 +252,7 @@
       #invite[aria-pressed="true"] #zoom-hint { display: block }
     </style>
     <script defer src="https://www.gstatic.com/cast/sdk/libs/caf_receiver/v3/cast_receiver_framework.js"></script>
-    <script defer src="./receiver.js?v=7"></script>
+    <script defer src="./receiver.js?v=8"></script>
   </head>
   <body>
     <svg xmlns="http://www.w3.org/2000/svg" width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -253,15 +274,24 @@
       </defs>
     </svg>
     <main>
-      <section aria-label="Drawing">
-        <p id="prompt" role="status">Waiting for the players…</p>
-        <div id="celebration" hidden role="status">
-          <div id="confetti" aria-hidden="true"></div>
-          <img src="./trophy.svg" id="prize" alt="Trophy">
-          <h2 id="winner"></h2>
-          <p id="winning-score"></p>
+      <div id="stage">
+        <div class="card" id="round-winner" role="status" hidden>
+          <svg viewBox="0 0 48 48" aria-hidden="true">
+            <path d="M24 3 31 16 46 18 35 29 38 44 24 37 10 44 13 29 2 18 17 16Z" fill="#fff9eb" stroke="currentColor" stroke-width="3" stroke-linejoin="round"/>
+          </svg>
+          <h2 id="guesser"></h2>
+          <span id="bonus"></span>
         </div>
-      </section>
+        <section aria-label="Drawing">
+          <p id="prompt" role="status">Waiting for the players…</p>
+          <div id="celebration" hidden role="status">
+            <div id="confetti" aria-hidden="true"></div>
+            <img src="./trophy.svg" id="prize" alt="Trophy">
+            <h2 id="winner"></h2>
+            <p id="winning-score"></p>
+          </div>
+        </section>
+      </div>
       <aside>
         <h1><img src="./wordmark.svg" width="624" height="140" alt="Doodle Dash"></h1>
         <p id="round"></p>

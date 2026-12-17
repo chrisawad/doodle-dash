@@ -401,6 +401,10 @@
     align-items: center;
     gap: 12px;
   }
+  .utility:has(.install) {
+    container: install-row / inline-size;
+    flex-wrap: wrap;
+  }
   .tools {
     margin-inline-start: auto;
     display: flex;
@@ -450,11 +454,6 @@
     box-shadow: 5px 6px 0 var(--ink);
     padding: 28px 32px 32px;
     container: panel / inline-size;
-  }
-  .install {
-    color: #565366;
-    font-size: 0.95rem;
-    margin-block-start: -3px;
   }
   .center {
     display: flex;
@@ -1004,6 +1003,47 @@
   .drawing-review {
     width: min(205px, 82%, 32dvh);
   }
+  .round-winner {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: .6em;
+    padding: .5em .8em;
+    border: 3px solid;
+    border-radius: 20px;
+    box-shadow: 2px 4px var(--ink);
+    background: repeating-linear-gradient(-50deg, #ffffff26 0 1.4vmin, transparent 1.4vmin 3vmin), var(--yellow);
+  }
+  .round-winner h2 {
+    font-size: 1.6em;
+    line-height: 1.08;
+    overflow-wrap: anywhere;
+    text-wrap: balance;
+  }
+  .round-winner .star {
+    width: 2em;
+    height: 2em;
+    flex-shrink: 0;
+    rotate: -12deg;
+  }
+  .round-winner strong {
+    white-space: nowrap;
+    padding: .15em .4em;
+    border-radius: 2em;
+    border: .1em solid;
+    background: var(--mint);
+    rotate: 3deg;
+    font-weight: 1000;
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .round-winner {
+      animation: cheer-guess .55s ease-out;
+    }
+  }
+  @keyframes cheer-guess {
+    from { transform: translateY(2vmin) scale(.85); opacity: 0 }
+    65% { transform: scale(1.05); opacity: 1 }
+  }
   .art-replay {
     margin: 0;
   }
@@ -1381,6 +1421,17 @@
   .modal p {
     margin-block: 14px;
   }
+  .modal .next-settings {
+    display: grid;
+    gap: clamp(12px, 2.3dvh, 22px);
+    text-align: left;
+    margin-top: 18px;
+  }
+  .modal .next-settings .primary {
+    margin: 0;
+    padding-inline: 8px;
+    font-size: clamp(1.125rem, 5vw, 1.3rem);
+  }
   .relay-check {
     width: min(420px, calc(100% - 16px));
     padding: 20px clamp(8px, 3vw, 18px);
@@ -1626,9 +1677,114 @@
   }
 }
 @layer small {
+  @media (min-width: 900px) and (min-aspect-ratio: 5/4) {
+    .tv-mode:has(.round-winner) {
+      padding-block: 2dvh;
+    }
+    .tv-mode:has(.round-winner) .doodles {
+      display: none;
+    }
+    .tv-mode main:has(.round-winner) {
+      width: min(89vw, 155dvh);
+      gap: 2dvh;
+    }
+    .tv-mode main:has(.round-winner) > h1 {
+      width: min(37vw, 44dvh);
+      margin: 0;
+    }
+    .tv-mode .result:has(.round-winner) {
+      display: grid;
+      grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+      gap: 2dvh 3vmin;
+      justify-items: center;
+      align-content: center;
+      padding: 0;
+      background: none;
+      border: 0;
+      box-shadow: none;
+    }
+    .tv-mode .round-winner {
+      grid-area: 1 / 1;
+      font-size: 3dvh;
+    }
+    .tv-mode .result:has(.round-winner) .drawing-review {
+      grid-area: 2 / 1 / 5;
+      width: min(100%, 83dvh);
+    }
+    .tv-mode .result:has(.round-winner) > :is(.round-tag, p, .scores, .tv-invite) {
+      grid-column: 2;
+      font-size: 2.6vmin;
+    }
+    .tv-mode .result:has(.round-winner) > p {
+      border-radius: .7em;
+      background: white;
+      border: 3px solid;
+      padding: .45em;
+      width: 100%;
+      box-shadow: 2px 3px;
+    }
+    .tv-mode .result .word {
+      display: block;
+      font-size: 1.5em;
+    }
+    .tv-mode .result:has(.round-winner) .scores {
+      margin-top: 0;
+    }
+    .tv-mode .result:has(.round-winner) .scores li {
+      font-size: 2.25vmin;
+      padding-block: .7dvh;
+    }
+    .tv-mode .result:has(.round-winner) .scores b {
+      font-size: 2.5vmin;
+    }
+    .tv-mode .result:has(.round-winner) .scores span {
+      overflow: hidden;
+      white-space: nowrap;
+      text-overflow: ellipsis;
+    }
+    .tv-mode .result:has(.round-winner) .tv-invite {
+      width: min(19vw, 23dvh);
+      font-size: 1.9vmin;
+    }
+  }
   @media (max-width: 355px), (min-width: 560px) and (max-height: 520px) {
-    .modal:has(.settings-grid) {
+    .modal:has(.settings-grid, .next-settings) {
       padding: 14px 12px 20px;
+    }
+  }
+  @media (min-width: 560px) and (max-height: 520px) {
+    .modal:has(.next-settings) {
+      width: min(680px, 100% - 24px);
+      max-height: calc(100dvh - 24px);
+      padding: 10px 16px 14px;
+    }
+    .modal:has(.next-settings) :is(.modal-head, p) {
+      margin-block: 0 6px;
+    }
+    .modal .next-settings {
+      grid-template-columns: minmax(0, 1fr) minmax(270px, 1fr);
+      gap: 8px 16px;
+      margin-top: 8px;
+    }
+    .next-settings fieldset {
+      grid-row: span 2;
+      align-self: center;
+    }
+    .next-settings .levels {
+      gap: 7px;
+    }
+    .next-settings .levels label {
+      flex-direction: column;
+      gap: 5px;
+      padding-inline: 2px;
+      font-size: clamp(.8rem, 2.35vw, 1rem);
+    }
+    .next-settings .duration {
+      flex-wrap: nowrap;
+    }
+    .modal .next-settings .primary {
+      grid-column: 1 / -1;
+      min-height: 46px;
     }
   }
   .setup.two-phones {
@@ -1702,9 +1858,6 @@
     .setup {
       gap: 19px;
     }
-    .install {
-      margin-block: 0;
-    }
     .primary {
       font-size: 1.45rem;
       min-height: 55px;
@@ -1771,7 +1924,35 @@
       padding-inline: max(12px, env(safe-area-inset-left)) max(12px, env(safe-area-inset-right));
     }
   }
+  @media (max-width: 550px) {
+    .utility .tools > .top-btn span {
+      display: none;
+    }
+    .utility .tools > .top-btn {
+      padding: 7px;
+    }
+  }
+  @container install-row (max-width: 400px) {
+    .tools {
+      gap: 5px;
+    }
+    .utility > .top-btn {
+      gap: 5px;
+      padding-inline: 6px;
+    }
+    .cast.active span {
+      display: none;
+    }
+  }
+  @container install-row (max-width: 355px) {
+    .cast span {
+      display: none;
+    }
+  }
   @media (max-width: 480px) {
+    .utility:has(.install) {
+      gap: 5px;
+    }
     .setup.two-phones,
     .setup:has(.rules) {
       gap: 12px;
@@ -1793,12 +1974,6 @@
     .two-phones .public-hint {
       font-size: 0.9rem;
       line-height: 1.25;
-    }
-    .utility .tools > .top-btn span {
-      display: none;
-    }
-    .utility .tools > .top-btn {
-      padding: 7px;
     }
     .setup {
       padding: 20px 17px 24px;
@@ -1850,8 +2025,11 @@
     .primary {
       min-height: 55px;
     }
-    .app:not(.playing) main > .install {
-      margin-top: 0;
+  }
+  /* On short screens the logo can otherwise sit behind the Install button. */
+  @media (min-width: 746px) and (max-width: 1199px) {
+    .app:has(.install) {
+      padding-top: max(84px, calc(env(safe-area-inset-top) + 55px));
     }
   }
   @media (max-height: 810px) and (min-width: 746px) and (max-width: 940px) {

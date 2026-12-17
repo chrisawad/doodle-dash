@@ -2,8 +2,6 @@ import { useImperativeHandle, useRef, useState, type FormEvent, type Ref } from 
 import {
   ArrowRight,
   ArrowLeft,
-  Minus,
-  Plus,
   Smartphone,
   ArrowLeftRight,
   KeyRound,
@@ -16,10 +14,11 @@ import {
 } from 'lucide-react'
 import { QRCodeSVG } from 'qrcode.react'
 import {
-  createFunGame, createGame, MAX_TURN_SECONDS, TURN_SECONDS, validateName, validateNames, type Difficulty,
+  createFunGame, createGame, validateName, validateNames, type Difficulty,
 } from './game.ts'
 import { start, connect, useSession, clearError } from './session.ts'
-import { Face, Star } from './Art.tsx'
+import { Face } from './Art.tsx'
+import { GameOptions, useGameOptions } from './GameOptions.tsx'
 import { KidsSwitch } from './Kids.tsx'
 
 type Mode = 'local' | 'create' | 'join' | 'watch'
@@ -140,13 +139,9 @@ export function Setup({ mode, onMode, initial, ref }: {
   ref: Ref<() => SetupDraft>
 }) {
   const { status, error, relayPending } = useSession()
-  const [rounds, setRounds] = useState(initial?.rounds ?? 3)
+  const options = useGameOptions(initial)
+  const { rounds, timed, seconds, difficulty } = options
   const [casual, setCasual] = useState(initial?.casual ?? false)
-  const [timed, setTimed] = useState(initial?.timed ?? false)
-  const [seconds, setSeconds] = useState(initial?.seconds ?? String(TURN_SECONDS))
-  const adjust = (delta: number) =>
-    setSeconds(String(Math.max(1, Math.min(MAX_TURN_SECONDS, Math.round(Number(seconds)) + delta))))
-  const [difficulty, choose] = useState<Difficulty>(initial?.difficulty ?? 'easy')
   const [issue, report] = useState('')
   const [visibility, setVisibility] = useState<'private' | 'public'>(initial?.visibility ?? 'private')
   const room = useRef<HTMLInputElement>(null)
@@ -353,108 +348,7 @@ export function Setup({ mode, onMode, initial, ref }: {
           />
         </div>
       ) : (
-        <>
-          <fieldset disabled={busy}>
-            <legend>Difficulty</legend>
-            <div className="options levels">
-              {(['easy', 'medium', 'hard'] as const).map((level, i) => (
-                <div key={level}>
-                  <input
-                    type="radio"
-                    className="sr"
-                    id={level}
-                    name="difficulty"
-                    value={level}
-                    checked={difficulty === level}
-                    onChange={() => choose(level)}
-                  />
-                  <label htmlFor={level}>
-                    <span className="stars">
-                      {Array.from({ length: i + 1 }, (_, k) => (
-                        <Star key={k} />
-                      ))}
-                    </span>
-                    {level}
-                  </label>
-                </div>
-              ))}
-            </div>
-          </fieldset>
-          {fun ? (
-            <label className="mode-switch" htmlFor="timed">
-              <span className="mode-icon" aria-hidden="true">⏱️</span>
-              Turn timer
-              <input
-                type="checkbox"
-                {...{ switch: '' }}
-                role="switch"
-                id="timed"
-                checked={timed}
-                onChange={(event) => setTimed(event.target.checked)}
-              />
-            </label>
-          ) : (
-            <div className="round-line">
-              <label htmlFor="rounds">Rounds</label>
-              <div className="stepper">
-                <button
-                  type="button"
-                  aria-label="Fewer rounds"
-                  disabled={busy || rounds === 1}
-                  onClick={() => setRounds((n) => n - 1)}
-                >
-                  <Minus />
-                </button>
-                <output id="rounds" name="rounds">
-                  {rounds}
-                </output>
-                <button
-                  type="button"
-                  aria-label="More rounds"
-                  disabled={busy || rounds === 10}
-                  onClick={() => setRounds((n) => n + 1)}
-                >
-                  <Plus />
-                </button>
-              </div>
-            </div>
-          )}
-          {(!fun || timed) && (
-            <div className="round-line duration">
-              <label htmlFor="seconds">Seconds per turn</label>
-              <div className="stepper">
-                <button
-                  type="button"
-                  aria-label="Subtract 15 seconds"
-                  disabled={busy || Number(seconds) <= 1}
-                  onClick={() => adjust(-15)}
-                >
-                  <Minus />
-                </button>
-                <input
-                  id="seconds"
-                  type="number"
-                  inputMode="numeric"
-                  min={1}
-                  max={MAX_TURN_SECONDS}
-                  disabled={busy}
-                  required
-                  value={seconds}
-                  onFocus={(event) => event.target.select()}
-                  onChange={(event) => setSeconds(event.target.value)}
-                />
-                <button
-                  type="button"
-                  aria-label="Add 15 seconds"
-                  disabled={busy || Number(seconds) >= MAX_TURN_SECONDS}
-                  onClick={() => adjust(15)}
-                >
-                  <Plus />
-                </button>
-              </div>
-            </div>
-          )}
-        </>
+        <GameOptions options={options} busy={busy} fun={fun} />
       )}
       {publicGame && (
         <p className="public-match">

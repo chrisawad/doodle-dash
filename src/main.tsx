@@ -122,7 +122,11 @@ function App() {
     show(null)
   }
   useEffect(() => {
-    registerInstall(() => setInstalled(isInstalled()))
+    registerInstall(() => {
+      const installed = isInstalled()
+      setInstalled(installed)
+      if (installed) show(current => current === 'install' ? null : current)
+    })
     const update = () => setFull(!!document.fullscreenElement)
     document.addEventListener('fullscreenchange', update)
     return () => document.removeEventListener('fullscreenchange', update)
@@ -164,6 +168,25 @@ function App() {
           >
             <Cast />
             <span>{active ? 'TV connected' : 'Cast to TV'}</span>
+          </button>
+        )}
+        {!installed && !inGame && (
+          <button
+            type="button"
+            className="top-btn install"
+            aria-label="Install app"
+            disabled={installing}
+            onClick={async () => {
+              setInstalling(true)
+              try {
+                if (!(await promptInstall()) && !isInstalled()) show('install')
+              } finally {
+                setInstalling(false)
+              }
+            }}
+          >
+            <Download />
+            <span>Install</span>
           </button>
         )}
         {invitation && (
@@ -263,7 +286,7 @@ function App() {
             }}
           />
         )}
-        {watching && !drawing && <TvInvite />}
+        {watching && !drawing && game?.phase !== 'result' && <TvInvite />}
         {casting && typeof seat === 'number' && <CastInvite code={code} />}
         <UpdatePrompt
           enabled={
@@ -277,23 +300,6 @@ function App() {
             !installing
           }
         />
-        {!installed && !inGame && (
-          <button
-            type="button"
-            className="install text-action"
-            onClick={async () => {
-              setInstalling(true)
-              try {
-                if (!(await promptInstall())) show('install')
-              } finally {
-                setInstalling(false)
-              }
-            }}
-          >
-            <Download />
-            Install app
-          </button>
-        )}
       </main>
       {overlay === 'invite' && invitation && <Invite code={invitation} close={close} />}
       {overlay === 'tv' && (

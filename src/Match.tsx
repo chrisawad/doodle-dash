@@ -1,14 +1,15 @@
 import { useEffect, useState, useRef } from 'react'
-import { ArrowRight, Check, Eye, EyeOff, LockKeyhole, RotateCcw, Send, Timer, Trophy } from 'lucide-react'
+import { ArrowRight, Check, Eye, EyeOff, LockKeyhole, RotateCcw, Send, SlidersHorizontal, Timer, Trophy } from 'lucide-react'
 import { act, draw, replay, useSession } from './session.ts'
 import Board from './Board.tsx'
 import { ArtReplay, ReplayBadge } from './ArtReplay.tsx'
 import { hasReplay, replaySpeed } from './replay.ts'
-import { Face } from './Art.tsx'
+import { Face, Star } from './Art.tsx'
+import { GameOptions, useGameOptions } from './GameOptions.tsx'
 import ghost from '../public/ghost.svg?inline'
 import trophy from '../public/trophy.svg?inline'
 import { Modal } from './Panels.tsx'
-import { turnDuration, type Game } from './game.ts'
+import { correctGuesser, turnDuration, type Game } from './game.ts'
 import { TvInvite } from './Invite.tsx'
 import { play } from './sound.ts'
 import { KidsChoices, KidsSwitch, useKids, useWordHelp } from './Kids.tsx'
@@ -247,6 +248,44 @@ function Drawing({ game }: { game: Game }) {
   )
 }
 
+function NextGame({ game, close }: { game: Game; close: () => void }) {
+  const options = useGameOptions({
+    difficulty: game.difficulty,
+    rounds: game.rounds,
+    seconds: String(turnDuration(game)),
+  })
+  return (
+    <Modal title="Next game" close={close}>
+      <p>Everyone stays in this room. Scores reset when you start.</p>
+      <form className="next-settings" onSubmit={(event) => {
+        event.preventDefault()
+        replay({ difficulty: options.difficulty, rounds: options.rounds, turnSeconds: Number(options.seconds) })
+      }}>
+        <GameOptions options={options} />
+        <button type="submit" className="btn primary">Start next game <ArrowRight /></button>
+      </form>
+    </Modal>
+  )
+}
+
+function Rematch({ game, host }: { game: Game; host: boolean }) {
+  const [editing, edit] = useState(false)
+  return (
+    <>
+      <button className="btn primary" onClick={() => replay()}>
+        <RotateCcw />
+        {game.queue?.length ? 'Start next game' : 'Play again'}
+      </button>
+      {host && (
+        <button className="btn quiet" aria-haspopup="dialog" onClick={() => edit(true)}>
+          <SlidersHorizontal /> Change game settings
+        </button>
+      )}
+      {host && editing && <NextGame game={game} close={() => edit(false)} />}
+    </>
+  )
+}
+
 export function Match({ game, exit }: { game: Game; exit: () => void }) {
   const { seat, strokes, replaySpeed: localSpeed } = useSession()
   const kids = useKids()
@@ -256,7 +295,8 @@ export function Match({ game, exit }: { game: Game; exit: () => void }) {
   const drawer = names[drawerIndex]
   const guessing =
     names.length === 2 ? names[1 - drawerIndex] + ' will guess.' : 'The other players will guess.'
-  const guesser = names[game.earned.findIndex((points, i) => i !== drawerIndex && points > 0)]
+  const guesserIndex = correctGuesser(game)
+  const guesser = names[guesserIndex]
   const final = !game.fun && turn === rounds * names.length - 1
   const queued = typeof seat === 'number' && seat >= names.length
   const watching = seat === 'tv' || seat === 'mirror' || queued
@@ -304,27 +344,40 @@ export function Match({ game, exit }: { game: Game; exit: () => void }) {
             I’m ready <ArrowRight />
           </button>
         </>
-      ) : phase === 'choose' && kids ? (
-        <KidsChoices choices={game.choices} />
       ) : phase === 'choose' ? (
         <>
           <h2>Pick a word</h2>
-          <p>
-            <LockKeyhole size={17} /> Only you can see these.{' '}
-            {turnDuration(game) ? 'Pick one to start the ' + turnDuration(game) + 's clock.' : 'Take your time.'}
-          </p>
-          <div className="choices">
-            {game.choices.map((word, index) => (
-              <button key={word} className="btn" onClick={() => act({ type: 'pick', index })}>
-                {word}
-                <ArrowRight />
-              </button>
-            ))}
-          </div>
+          <KidsSwitch />
+          {kids ? (
+            <KidsChoices choices={game.choices} />
+          ) : (
+            <>
+              <p>
+                <LockKeyhole size={17} /> Only you can see these.{' '}
+                {turnDuration(game) ? 'Pick one to start the ' + turnDuration(game) + 's clock.' : 'Take your time.'}
+              </p>
+              <div className="choices">
+                {game.choices.map((word, index) => (
+                  <button key={word} className="btn" onClick={() => act({ type: 'pick', index })}>
+                    {word}
+                    <ArrowRight />
+                  </button>
+                ))}
+              </div>
+            </>
+          )}
         </>
       ) : phase === 'result' ? (
         <>
-          <h2>{game.correct ? (guesser ? guesser + ' guessed it!' : 'Guessed it!') : game.revealed ? 'Word revealed!' : 'Time’s up!'}</h2>
+          {game.correct && guesser && (seat === 'tv' || seat === 'mirror') ? (
+            <div className="round-winner" role="status">
+              <Star />
+              <h2>{guesser} guessed it!</h2>
+              <strong>+{game.earned[guesserIndex]} pts</strong>
+            </div>
+          ) : (
+            <h2>{game.correct ? (guesser ? guesser + ' guessed it!' : 'Guessed it!') : game.revealed ? 'Word revealed!' : 'Time’s up!'}</h2>
+          )}
           <p>
             The word was <strong className="word">{game.word}</strong>
           </p>
@@ -335,6 +388,7 @@ export function Match({ game, exit }: { game: Game; exit: () => void }) {
           )}
           {!game.fun && !game.correct && <p>No points this turn.</p>}
           <Scores game={game} />
+          {seat === 'tv' && <TvInvite />}
           {!watching && (
             <button className="btn primary" onClick={() => act({ type: 'next' })}>
               {final ? 'Final scores' : 'Next turn'} <ArrowRight />
@@ -359,10 +413,7 @@ export function Match({ game, exit }: { game: Game; exit: () => void }) {
               {seat !== 0 && seat !== null ? (
                 <p>Waiting for {names[0]} to start another game.</p>
               ) : (
-                <button className="btn primary" onClick={replay}>
-                  <RotateCcw />
-                  {game.queue?.length ? 'Start next game' : 'Play again'}
-                </button>
+                <Rematch game={game} host={seat === 0} />
               )}
               <button className="text-action" onClick={exit}>
                 Back to setup

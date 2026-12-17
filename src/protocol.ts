@@ -1,4 +1,4 @@
-import type { Action, Difficulty, Game } from './game.ts'
+import type { Action, Difficulty, Game, GameSettings } from './game.ts'
 export type Role = number | 'tv' | 'mirror'
 export type Stroke = { color: string; width: number; points: number[] } // hex #rrggbb, width 1..100, x,y pairs in [0,1000] x [0,750]
 export type Ink =
@@ -20,7 +20,7 @@ export type Request =
   | { type: 'ink'; ink: Ink }
   | { type: 'castAudio'; active: boolean }
   | { type: 'publish'; now?: number; game: Game | null; strokes: Stroke[]; invite?: string }
-  | { type: 'replay' }
+  | { type: 'replay'; settings?: GameSettings }
   | { type: 'leave' }
 export type Response =
   | { type: 'welcome'; code: string; role: Role; token: string; public?: boolean }

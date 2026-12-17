@@ -480,10 +480,26 @@ test('direct play keeps prompts private, restores drawings and rotates players',
   assert.deepEqual(result.strokes, [line])
   host.send({ type: 'action', action: { type: 'next' } })
   assert.equal((await host.state()).phase, 'finished')
-  host.send({ type: 'replay' })
-  const restart = await host.receive('state')
-  assert.deepEqual(restart.game?.scores, [0, 0])
-  assert.deepEqual(restart.strokes, [])
+  for (const observer of [resumed, tv, viewer]) {
+    if (observer !== resumed) await observer.receive('ink')
+    assert.equal((await observer.state()).phase, 'result')
+    assert.equal((await observer.state()).phase, 'finished')
+  }
+  const settings = { difficulty: 'hard', rounds: 2, turnSeconds: 90 } as const
+  resumed.send({ type: 'replay', settings })
+  assert.equal((await resumed.receive('error')).fatal, false)
+  host.send({ type: 'replay', settings: { ...settings, rounds: 0 } })
+  assert.equal((await host.receive('error')).fatal, false)
+  host.send({ type: 'replay', settings })
+  for (const observer of [host, resumed, tv, viewer]) {
+    const restart = await observer.receive('state')
+    assert.deepEqual(restart.game?.names, ['Ada', 'Lin'])
+    assert.deepEqual(restart.game?.scores, [0, 0])
+    assert.equal(restart.game?.difficulty, 'hard')
+    assert.equal(restart.game?.rounds, 2)
+    assert.equal(restart.game?.turnSeconds, 90)
+    assert.deepEqual(restart.strokes, [])
+  }
 })
 
 test('a guesser can leave mid-drawing but an interrupted drawing is never replayed', async (t) => {

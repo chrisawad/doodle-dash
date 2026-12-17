@@ -195,6 +195,20 @@ if (process.env.NODE_TEST_CONTEXT)
         returned.send({ type: 'action', action: { type: 'guess', text: choice.choices[0] } })
         const result = (await host.read('state')).game!
         const tvAnswer = (await tv.read('state')).game!.word
+        await returned.read('state')
+        const snapshots = () => Promise.all([host, returned, tv].map((peer) => peer.read('state')))
+        for (const action of [
+          { type: 'next' }, { type: 'ready' }, { type: 'pick', index: 0 }, { type: 'solved' }, { type: 'next' },
+        ] as const) {
+          returned.send({ type: 'action', action })
+          await snapshots()
+        }
+        const settings = { difficulty: 'hard', rounds: 3, turnSeconds: 100 } as const
+        returned.send({ type: 'replay', settings })
+        returned.refresh()
+        const afterGuestRequest = (await returned.read('state')).game!
+        host.send({ type: 'replay', settings })
+        const rematch = await snapshots()
         returned.close()
         tv.close()
         host.close()
@@ -213,6 +227,8 @@ if (process.env.NODE_TEST_CONTEXT)
           resume,
           result,
           tvAnswer,
+          afterGuestRequest,
+          rematch,
           hostState,
         }
       })
@@ -231,6 +247,17 @@ if (process.env.NODE_TEST_CONTEXT)
       assert.equal(result.resume.strokes[0].points.length, 6002)
       assert.equal(result.result.correct, true)
       assert.equal(result.tvAnswer, result.choice.choices[0])
-      assert.deepEqual(result.hostState, result.result)
+      assert.equal(result.afterGuestRequest.phase, 'finished')
+      assert.deepEqual(result.rematch.map((state) => state.seat), [0, 1, undefined])
+      for (const { game, strokes } of result.rematch) {
+        assert.deepEqual(game, result.hostState)
+        assert.deepEqual(game?.names, ['Adi', 'Pat'])
+        assert.deepEqual(game?.scores, [0, 0])
+        assert.equal(game?.phase, 'handoff')
+        assert.equal(game?.difficulty, 'hard')
+        assert.equal(game?.rounds, 3)
+        assert.equal(game?.turnSeconds, 100)
+        assert.deepEqual(strokes, [])
+      }
     },
   )

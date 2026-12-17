@@ -2,6 +2,7 @@ import { words } from './words.ts'
 import type { ReplaySpeed } from './replay.ts'
 
 export type Difficulty = keyof typeof words
+export type GameSettings = { difficulty: Difficulty; rounds: number; turnSeconds: number }
 export const TURN_SECONDS = 60
 export const MAX_TURN_SECONDS = 3600
 export const MAX_PLAYERS = 8
@@ -103,8 +104,26 @@ export function createGame(names: string[], difficulty: Difficulty, rounds = 3, 
   return { ...initialGame(names.map(normalizeName), difficulty, rounds), turnSeconds }
 }
 
+// A host can bring queued players in early, but can change the rules only at final scores.
+export function createRematch(game: Game, settings?: GameSettings): Game | null {
+  if (game.fun || (game.phase !== 'finished' && !game.queue?.length)) return null
+  if (settings !== undefined) {
+    if (game.phase !== 'finished' || settings?.turnSeconds === undefined) return null
+    if (validateOptions(settings.difficulty, settings.rounds, settings.turnSeconds)) return null
+  }
+  const { difficulty, rounds, turnSeconds } = settings ?? game
+  return createGame([...game.names, ...(game.queue ?? [])], difficulty, rounds, turnSeconds)
+}
+
 // Older saved games have no duration. Only Just for fun can be untimed.
 export const turnDuration = (game: Game) => game.turnSeconds ?? (game.fun ? 0 : TURN_SECONDS)
+
+// A correct answer awards points to both the artist and the guesser.
+export function correctGuesser(game: Game): number {
+  if (game.phase !== 'result' || !game.correct || game.fun) return -1
+  const artist = game.turn % game.names.length
+  return game.earned.findIndex((points, i) => i !== artist && points > 0)
+}
 
 function validTimer(seconds: number | undefined) {
   return seconds === undefined || (Number.isInteger(seconds) && seconds >= 1 && seconds <= MAX_TURN_SECONDS)

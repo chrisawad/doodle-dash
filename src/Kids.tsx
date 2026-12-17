@@ -45,6 +45,7 @@ export function KidsSwitch() {
       </span>
       <input
         type="checkbox"
+        {...{ switch: '' }}
         role="switch"
         id="kids"
         aria-label="Kids mode"
@@ -171,7 +172,6 @@ export function KidsChoices({ choices }: { choices: string[] }) {
   }
   return (
     <>
-      <h2>Pick a word</h2>
       <p role="status">
         {!supported
           ? 'This browser can’t read words aloud.'

@@ -44,7 +44,8 @@
     width: 100%;
     height: auto;
   }
-  main > .tv-invite {
+  main > .tv-invite,
+  .result:not(:has(.round-winner)) > .tv-invite {
     position: absolute;
     left: calc(50% + 285px);
     top: 50%;

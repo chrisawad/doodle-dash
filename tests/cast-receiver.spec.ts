@@ -253,6 +253,11 @@ test('registered Cast receiver works from static files without a room or video s
   applyAction(game, { type: 'solved' })
   await send({ type: 'publish', game, strokes: [longStroke] })
   await expect(tv.locator('#answer')).toHaveText(game.word)
+  const banner = tv.locator('#round-winner')
+  await expect(banner).toBeVisible()
+  await expect(tv.locator('#guesser')).toHaveText('Maya guessed it!')
+  await expect(tv.locator('#bonus')).toHaveText('+' + game.earned[1] + ' pts')
+  await expect(tv.locator('.guesser dt')).toHaveText('Maya')
   expect(await pixel(500, 400)).toEqual(red)
   expect(await status(4)).toMatchObject([{ data: { timerVisible: false, answerVisible: true } }])
   expect(messages.filter((packet) => packet.includes('"type":"part"')).length).toBeGreaterThan(1)
@@ -262,6 +267,8 @@ test('registered Cast receiver works from static files without a room or video s
   // The receiver must bind the reassembled message to the original sender.
   const disconnect = () => tv.evaluate(() => (window as unknown as Receiver).disconnect('phone'))
   await disconnect()
+  await expect(banner).toBeHidden()
+  await expect(tv.locator('#guesser')).toBeEmpty()
   await expect(board).toBeHidden()
   await expect(board.locator('path, circle')).toHaveCount(0)
   const qrCanvas = createCanvas(384, 384)
@@ -459,6 +466,26 @@ test('registered Cast receiver works from static files without a room or video s
   await expect(invite).toHaveAttribute('aria-pressed', 'true')
   await tv.keyboard.press('Escape')
   await expect(invite).toHaveAttribute('aria-pressed', 'false')
+  // The turn belongs to the guesser, even if another player still leads overall.
+  const solved = structuredClone(group)
+  solved.names[1] = 'WWWWWWWWWWWWWWWW'
+  applyAction(solved, { type: 'guess', text: solved.word }, solved.deadline - 44000, 1)
+  await deliver({ ...waiting, game: solved, strokes: [stroke] })
+  await expect(tv.locator('#guesser')).toHaveText(solved.names[1] + ' guessed it!')
+  await expect(tv.locator('#bonus')).toHaveText('+144 pts')
+  await expect(tv.locator('.guesser dt')).toHaveText(solved.names[1])
+  await expect(tv.locator('dt').first()).toHaveText('Hal')
+  for (const [width, height] of [[1280, 720], [1024, 768], [1024, 600]]) {
+    await tv.setViewportSize({ width, height })
+    for (const target of [banner, board, image]) await expect(target).toBeInViewport({ ratio: 1 })
+    expect(await tv.evaluate(() => document.documentElement.scrollHeight)).toBe(height)
+  }
+  const expired = structuredClone(group)
+  applyAction(expired, { type: 'timeout' }, expired.deadline)
+  await deliver({ ...waiting, game: expired })
+  await expect(banner).toBeHidden()
+  await expect(tv.locator('#status')).toHaveText('Time’s up!')
+  await expect(tv.locator('.guesser')).toHaveCount(0)
   group.phase = 'finished'
   await deliver({ ...waiting, game: group })
   await expect(tv.getByText('Hal wins!')).toBeVisible()
@@ -542,6 +569,7 @@ test('registered Cast receiver works from static files without a room or video s
   applyAction(fun, { type: 'solved' })
   await send({ type: 'publish', game: fun, strokes: [] })
   await expect(tv.locator('#status')).toHaveText('Guessed it!')
+  await expect(banner).toBeHidden()
   await expect(tv.locator('#answer')).toHaveText(fun.word)
 
   // A custom timer can be longer than the default minute.

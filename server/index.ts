@@ -6,6 +6,7 @@ import { WebSocket, WebSocketServer } from 'ws'
 import {
   applyAction,
   createGame,
+  createRematch,
   dropPlayer,
   isFunDisplay,
   MAX_PLAYERS,
@@ -304,8 +305,10 @@ function play(room: Room, socket: WebSocket, role: Role, data: Request) {
     }
     return
   }
-  if (data.type === 'replay' && role === 0 && (game.phase === 'finished' || game.queue?.length)) {
-    room.game = createGame(roster(game), game.difficulty, game.rounds, game.turnSeconds)
+  if (data.type === 'replay' && role === 0) {
+    const next = createRematch(game, data.settings)
+    if (!next) return error(socket, 'Cannot start a new game with those settings.')
+    room.game = next
     clearBoard(room)
     return update(room)
   }

@@ -8,6 +8,7 @@ import { checkpoint, read, remember } from './recovery.ts'
 import {
   applyAction,
   createGame,
+  createRematch,
   dropPlayer,
   isFunDisplay,
   MAX_PLAYERS,
@@ -260,13 +261,14 @@ function startRoom(host: Host, receive: Receiver, matched: () => void) {
     clients.clear()
   }
 
-  function restart(game: Game, names = [...game.names, ...(game.queue ?? [])]) {
-    host.game = createGame(names, game.difficulty, game.rounds, game.turnSeconds)
+  function restart(next: Game) {
+    host.game = next
     host.strokes.length = coordinates = 0
   }
   function depart(game: Game, index: number) {
     if (index < game.names.length && game.names.length === 2) {
-      restart(game, [game.names[1 - index], ...(game.queue ?? [])])
+      const remaining = [game.names[1 - index], ...(game.queue ?? [])]
+      restart(createGame(remaining, game.difficulty, game.rounds, game.turnSeconds))
     } else {
       if (index === game.turn % game.names.length) host.strokes.length = coordinates = 0
       dropPlayer(game, index)
@@ -372,8 +374,10 @@ function startRoom(host: Host, receive: Receiver, matched: () => void) {
       return
     }
     if (mirror) return
-    if (message.type === 'replay' && !from && (game.phase === 'finished' || game.queue?.length)) {
-      restart(game)
+    if (message.type === 'replay' && !from) {
+      const next = createRematch(game, message.settings)
+      if (!next) return
+      restart(next)
     } else if (message.type === 'action' && message.action) {
       const { action } = message
       if (action.type === 'guess') {

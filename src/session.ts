@@ -5,12 +5,13 @@ import type { SetupDraft } from './Setup.tsx'
 import { addInk } from './Board.tsx'
 import { hasReplay, replaySpeed, type ReplaySpeed } from './replay.ts'
 import {
-  createGame,
+  createRematch,
   applyAction,
   publicGame,
   MAX_PLAYERS,
   type Action,
   type Game,
+  type GameSettings,
 } from './game.ts'
 import type { Ink, Join, Request, Response, Role, Stroke } from './protocol.ts'
 import { checkpoint, forget, read, recover, refreshBackup, remember, rememberCast, savedInTab } from './recovery.ts'
@@ -404,10 +405,13 @@ export function start(game: Game) {
   saveLocal(game, [])
   publish()
 }
-export function replay() {
+export function replay(settings?: GameSettings) {
   const { game, seat } = current
-  if (seat !== null) room.send({ type: 'replay' })
-  else if (game && !game.fun) start(createGame(game.names, game.difficulty, game.rounds, game.turnSeconds))
+  if (seat === 0) room.send({ type: 'replay', settings })
+  else if (seat === null && game) {
+    const next = createRematch(game, settings)
+    if (next) start(next)
+  }
 }
 export function act(action: Action) {
   const { game, seat } = current

@@ -68,6 +68,97 @@ async function guess(player: Page, word: string) {
   await press(player, 'Send guess')
 }
 
+test('only the host can change settings for the next game while keeping the QR guest and TV', async ({
+  page: host,
+  browser,
+  baseURL,
+}) => {
+  test.setTimeout(60_000)
+  const guest = await browser.newPage({ ...phone, baseURL })
+  const tv = await browser.newPage({ viewport: { width: 1366, height: 768 }, baseURL })
+  const views = [host, guest, tv]
+  const seats = () => Promise.all([host, guest].map((page) => page.evaluate(() => sessionStorage.getItem('dd-seat'))))
+  try {
+    await Promise.all(views.map(prepare))
+    await host.goto(root)
+    await host.getByText('2–8 phones', { exact: true }).click()
+    await host.getByPlaceholder('Enter your name').fill('Ana')
+    await press(host, 'Fewer rounds')
+    await press(host, 'Fewer rounds')
+    await press(host, 'Create room')
+    const code = await host.locator('.room-code').innerText()
+    await press(host, 'Copy invite link')
+    const url = await host.locator('.url').innerText()
+    await join(guest, url, 'Bea')
+    await expect(guest.getByText('Ana is picking a word…')).toBeVisible()
+    const originalSeats = await seats()
+    for (const seat of originalSeats) expect(seat).toContain(code)
+    await press(host, 'Cast to TV')
+    const tvLink = host.getByRole('link', { name: 'Open TV view' })
+    await expect(tvLink).toBeVisible()
+    await tv.goto((await tvLink.getAttribute('href'))!)
+    await expect(tv.getByText('Ana is picking a word…')).toBeVisible()
+    await press(host, 'Close')
+    const tvInvite = await invitation(tv, code)
+
+    const first = await pick(host)
+    await draw(host)
+    await expectInk(tv, true)
+    await guess(guest, first)
+    await expect(tv.locator('.round-winner h2')).toHaveText('Bea guessed it!')
+    await expect(tv.locator('.word')).toHaveText(first)
+    await press(host, 'Next turn')
+    await expect(tv.getByText('Bea is picking a word…')).toBeVisible()
+    await expect(tv.locator('.round-winner, .word')).toHaveCount(0)
+    const second = await pick(guest)
+    await draw(guest)
+    await expectInk(tv, true)
+    await guess(host, second)
+    await expect(tv.locator('.round-winner h2')).toHaveText('Ana guessed it!')
+    await press(host, 'Final scores')
+    for (const view of views) {
+      await expect(view.getByText('Final scores', { exact: true })).toBeVisible()
+      await expect(view.locator('.scores b')).toHaveText([/^\d{3} pts$/, /^\d{3} pts$/])
+      if (view !== host) await expect(view.getByRole('button', { name: 'Change game settings' })).toHaveCount(0)
+    }
+
+    await press(host, 'Change game settings')
+    const settings = host.getByRole('dialog', { name: 'Next game' })
+    await expect(settings).toBeVisible()
+    for (const [width, height] of [[320, 568], [568, 320], [390, 844]]) {
+      await host.setViewportSize({ width, height })
+      await expect(settings.getByRole('button', { name: 'Start next game' })).toBeInViewport({ ratio: 1 })
+      expect(await settings.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
+    }
+    await settings.locator('label').filter({ hasText: 'hard' }).click()
+    await settings.getByRole('button', { name: 'More rounds' }).click()
+    await settings.getByLabel('Seconds per turn').fill('150')
+    for (const viewer of [guest, tv]) {
+      await expect(viewer.getByRole('dialog')).toHaveCount(0)
+      await expect(viewer.getByText('Final scores', { exact: true })).toBeVisible()
+    }
+    await settings.getByRole('button', { name: 'Start next game' }).click()
+    await expect(settings).toBeHidden()
+    for (const view of views) {
+      await expect(view.locator('.round-tag')).toContainText(/Round 1 of 2.*hard/i)
+      await expect(view.locator('.scores li > span')).toHaveText(['Ana', 'Bea'])
+      await expect(view.locator('.scores b')).toHaveText(['0 pts', '0 pts'])
+      await expect(view.locator('.round-winner, .word, .secret, .choices, .art-replay')).toHaveCount(0)
+      for (const word of [first, second]) await expect(view.getByText(word, { exact: true })).toHaveCount(0)
+    }
+    expect(await seats()).toEqual(originalSeats)
+    expect(await invitation(tv, code)).toBe(tvInvite)
+    const next = await pick(host)
+    for (const view of views) await expect(view.getByRole('timer')).toHaveText(/^2:[0-3]\d$/)
+    for (const viewer of [guest, tv]) {
+      await expect(viewer.getByText(next, { exact: true })).toHaveCount(0)
+      await expectInk(viewer, false)
+    }
+  } finally {
+    await Promise.all([guest.close(), tv.close()])
+  }
+})
+
 test('QR guests watch until a fresh game, then keep playing through guest and host departures', async ({
   page: host,
   browser,

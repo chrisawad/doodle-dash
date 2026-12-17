@@ -4,6 +4,7 @@ import {
   applyAction,
   createFunGame,
   createGame,
+  createRematch,
   dropPlayer,
   isFunDisplay,
   MAX_PLAYERS,
@@ -291,10 +292,42 @@ test('late arrivals wait until a fresh game and never see prompts or score in th
   }
   assert.equal(game.phase, 'finished')
   assert.deepEqual(game.scores, [210, 210])
-  const next = createGame([...game.names, ...game.queue!], game.difficulty, game.rounds)
+  const next = createRematch(game)!
   assert.deepEqual(next.names, ['Ari', 'Sol', 'Bo'])
   assert.deepEqual(next.scores, [0, 0, 0])
   assert.equal(next.turn, 0)
+})
+
+test('changing rematch rules requires final scores and a complete set of valid options', () => {
+  const game = createGame(['Ari', 'Sol'], 'easy', 1)
+  const settings = { difficulty: 'hard', rounds: 4, turnSeconds: 145 } as const
+  queuePlayer(game, 'Bo')
+  assert.equal(createRematch(game, settings), null)
+  assert.equal(createRematch(game)?.difficulty, 'easy')
+  for (let i = 0; i < 2; i++) {
+    beginDrawing(game)
+    assert.ok(applyAction(game, { type: 'solved' }, start))
+    assert.ok(applyAction(game, { type: 'next' }))
+  }
+  const final = structuredClone(game)
+  for (const invalid of [
+    { difficulty: 'unknown' }, { rounds: 11 }, { rounds: undefined },
+    { turnSeconds: 0 }, { turnSeconds: undefined }, { turnSeconds: 3601 },
+  ]) {
+    assert.equal(createRematch(game, { ...settings, ...invalid } as typeof settings), null)
+  }
+  const next = createRematch(game, settings)!
+  assert.deepEqual(game, final)
+  assert.deepEqual(next.names, ['Ari', 'Sol', 'Bo'])
+  assert.deepEqual(next.scores, [0, 0, 0])
+  assert.deepEqual(next.earned, [0, 0, 0])
+  assert.equal(next.queue, undefined)
+  assert.equal(next.rounds, 4)
+  assert.equal(next.turn, 0)
+  assert.ok(applyAction(next, { type: 'ready' }))
+  assert.ok(next.choices.every((word) => words.hard.includes(word)))
+  assert.ok(applyAction(next, { type: 'pick', index: 0 }, start))
+  assert.equal(next.deadline, start + 145_000)
 })
 
 test('typed and spoken guesses credit only the artist and the correct active player', () => {

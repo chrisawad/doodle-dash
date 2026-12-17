@@ -10,7 +10,7 @@ import type { Express } from 'express'
 import { QRCodeSVG } from 'qrcode.react'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { publicGame, turnDuration, type Game } from '../src/game.ts'
+import { correctGuesser, publicGame, turnDuration, type Game } from '../src/game.ts'
 import { paintStroke } from '../src/paint.ts'
 import { createReplay, hasReplay, replaySpeed } from '../src/replay.ts'
 import type { Stroke } from '../src/protocol.ts'
@@ -105,12 +105,20 @@ function tvRenderer(origin: string) {
     const finished = phase === 'finished'
     const result = phase === 'result'
 
-    panel(52, 48, 832, 624, white)
+    const guesser = correctGuesser(game)
+    const width = guesser < 0 ? 832 : 720
+    if (guesser >= 0) {
+      panel(108, 48, width, 68, gold)
+      text(names[guesser] + ' guessed it!  +' + game.earned[guesser] + ' pts', 468, 82, 44, width - 42)
+    }
+    const x = 468 - width / 2
+    const y = 672 - width * .75
+    panel(x, y, width, width * .75, white)
     if (active || result || speed) {
       ctx.save()
       ctx.clip()
-      ctx.translate(52, 48)
-      ctx.scale(0.832, 0.832)
+      ctx.translate(x, y)
+      ctx.scale(width / 1000, width / 1000)
       for (const stroke of strokes) paintStroke(ctx, stroke)
       ctx.restore()
     } else if (fun) {
@@ -132,7 +140,8 @@ function tvRenderer(origin: string) {
     text(label, 1070, 117, 28, 302)
     panel(918, 149, 304, 96, timed && seconds <= 10 ? '#ff9388' : gold)
     if (result) {
-      text(correct ? 'Guessed it!' : fun && game.revealed ? 'The word was' : 'Time’s up!', 1070, 175, 30, 266)
+      const outcome = guesser >= 0 || (fun && game.revealed) ? 'The word was' : correct ? 'Guessed it!' : 'Time’s up!'
+      text(outcome, 1070, 175, 30, 266)
       text(game.word, 1070, 216, 37, 274)
     } else if (speed) {
       text(`${speed}× replay`, 1070, 175, 32, 266)
