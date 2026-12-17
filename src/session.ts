@@ -19,7 +19,8 @@ type Status = 'idle' | 'connecting' | 'connected' | 'reconnecting'
 type Rejoin = {
   code: string
   attempt: number
-  phase: 'offline' | 'waiting' | 'trying' | 'manual' | 'syncing'
+  reason?: string
+  phase: 'relay' | 'paused' | 'offline' | 'waiting' | 'trying' | 'manual' | 'syncing'
   canReload: boolean
 }
 type Session = {
@@ -31,6 +32,7 @@ type Session = {
   isPublic: boolean
   status: Status
   rejoin?: Rejoin
+  relayPending: boolean
   players: boolean[]
   invite: string
   error: string
@@ -47,6 +49,7 @@ const initial: Omit<Session, 'replaySpeed'> = {
   isPublic: false,
   status: 'idle',
   rejoin: undefined,
+  relayPending: false,
   players: [false, false],
   invite: '',
   error: '',
@@ -118,7 +121,7 @@ class Connection {
     this.shared = shared
     this.key = shared ? 'dd-screen' : 'dd-seat'
   }
-  reconnecting(phase: Rejoin['phase']) {
+  reconnecting(phase: Rejoin['phase'], reason?: string) {
     if (this.shared) return set({ tvStatus: 'reconnecting' })
     const seat = this.handshake
     if (!seat || !('code' in seat) || !seat.code) return
@@ -126,6 +129,7 @@ class Connection {
       status: 'reconnecting',
       rejoin: {
         phase,
+        reason,
         code: seat.code,
         attempt: this.attempts,
         canReload: seat.type === 'resume' && seat.token.startsWith('guest-') && savedInTab(this.key),
@@ -163,6 +167,7 @@ class Connection {
   }
   resume(manual = false) {
     if (this.handshake?.type !== 'resume' && !(this.handshake?.type === 'watch' && current.code)) return
+    if (!manual && !this.shared && current.rejoin?.phase === 'paused') return
     this.detach()
     if (manual) this.failures = 0
     this.open(this.handshake, true, manual)
@@ -181,7 +186,7 @@ class Connection {
       if (!manual && !navigator.onLine) return this.reconnecting('offline')
       this.attempts++
       this.reconnecting(manual ? 'manual' : 'trying')
-    } else set(this.shared ? { tvStatus: 'connecting' } : { status: 'connecting', rejoin: undefined })
+    } else set(this.shared ? { tvStatus: 'connecting' } : { status: 'connecting', rejoin: undefined, relayPending: false })
     const version = ++this.generation
     const receive = (data: Response, pendingInk?: Ink[]) => {
       if (version !== this.generation) return
@@ -209,6 +214,7 @@ class Connection {
               seat: data.role,
               code: data.code,
               isPublic: !!data.public,
+              relayPending: false,
               status: pending ? 'reconnecting' : 'connected',
               error: '',
             })
@@ -268,10 +274,11 @@ class Connection {
           set({ error: data.message })
       }
     }
-    const lost = () => {
+    const lost = (pause?: string) => {
       if (version !== this.generation) return
       this.detach()
       if (this.handshake?.type === 'resume' || (this.handshake?.type === 'watch' && current.code)) {
+        if (pause) return this.reconnecting('paused', pause)
         this.reconnecting(navigator.onLine ? 'waiting' : 'offline')
         if (!navigator.onLine || (document.hidden && this.handshake?.type === 'resume')) return
         this.retry = window.setTimeout(
@@ -282,14 +289,18 @@ class Connection {
         )
       } else {
         this.reset()
-        set({ error: 'Couldn’t connect. Check your connection and try again.' })
+        set({ error: pause || 'Couldn’t connect. Check your connection and try again.' })
       }
     }
     if (import.meta.env.VITE_STATIC === 'true') {
       void import('./peer.ts')
         .then(({ openPeer }) => {
           if (version !== this.generation) return
-          this.peer = openPeer(handshake, receive, lost)
+          this.peer = openPeer(handshake, receive, lost, () => {
+            if (version !== this.generation) return
+            if (retry) this.reconnecting('relay')
+            else set({ relayPending: true })
+          })
         })
         .catch(() => {
           if (handshake.type === 'resume') return lost()
@@ -325,6 +336,7 @@ class Connection {
       updateAudio(false)
       set({
         status: 'idle',
+        relayPending: false,
         rejoin: undefined,
         seat: null,
         code: '',
@@ -434,7 +446,7 @@ function persistDrawing() {
 }
 export function retryRoom() {
   const phase = current.rejoin?.phase
-  if (current.status === 'reconnecting' && phase !== 'manual' && phase !== 'syncing') room.resume(true)
+  if (current.status === 'reconnecting' && phase !== 'manual' && phase !== 'syncing' && phase !== 'relay') room.resume(true)
 }
 
 export function reloadRoom() {

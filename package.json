@@ -10,7 +10,7 @@
     "test": "tsx --test tests/*.test.ts",
     "test:browser": "playwright test",
     "build:pages": "VITE_STATIC=true VITE_BASE_PATH=${VITE_BASE_PATH:-/doodle-dash/} npm run build",
-    "test:pages": "PAGES_TEST=1 playwright test tests/game.spec.ts tests/names.spec.ts tests/public.spec.ts tests/group.spec.ts tests/pwa.spec.ts tests/launch.spec.ts tests/wake.spec.ts tests/cast-receiver.spec.ts"
+    "test:pages": "PAGES_TEST=1 playwright test tests/game.spec.ts tests/names.spec.ts tests/public.spec.ts tests/group.spec.ts tests/pwa.spec.ts tests/launch.spec.ts tests/wake.spec.ts tests/relay.spec.ts tests/cast-receiver.spec.ts"
   },
   "dependencies": {
     "@fontsource-variable/nunito": "^5.2.0",

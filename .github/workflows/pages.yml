@@ -15,6 +15,8 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
+    env:
+      VITE_TURN_WORKER_URL: ${{ vars.TURN_WORKER_URL }}
     outputs:
       hashes: ${{ steps.files.outputs.hashes }}
     permissions:

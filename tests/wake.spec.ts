@@ -124,7 +124,7 @@ test('Retry now contacts the host despite a stale offline hint and reload rejoin
 
 async function pick(page: Page) {
   await press(page, 'I’m ready')
-  await page.locator('.choices > button').first().click()
+  await page.locator('.pick-word').first().click()
   await expect(page.locator('.secret')).toBeVisible()
 }
 

@@ -49,7 +49,7 @@ async function startGame(page: Page) {
   await page.getByPlaceholder('Player 2').fill('Mika')
   await start.click()
   await page.getByRole('button', { name: 'I’m ready' }).click()
-  await page.locator('.choices > button').first().click()
+  await page.locator('.pick-word').first().click()
   await expect(page.locator('canvas')).toBeVisible()
 }
 

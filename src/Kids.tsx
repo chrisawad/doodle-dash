@@ -16,9 +16,9 @@ export const useKids = () => useContext(Kids).enabled
 export function KidsPreference({ children }: { children: ReactNode }) {
   const [enabled, set] = useState(() => {
     try {
-      return localStorage.getItem('dd-kids') === 'on'
+      return localStorage.getItem('dd-kids') !== 'off'
     } catch {
-      return false
+      return true
     }
   })
   function change(on: boolean) {

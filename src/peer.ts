@@ -1,4 +1,8 @@
 import { Peer, type DataConnection } from 'peerjs'
+import {
+  connectGuest, onDirectRouteStalled, peerOptions, receiveOffer, relayEnabled,
+  relayHost, relayMessage, requestMatchRelay, type Approved,
+} from './relay.ts'
 import { advertise, findPublic } from './lobby.ts'
 import { checkpoint, read, remember } from './recovery.ts'
 import {
@@ -391,7 +395,7 @@ function startRoom(host: Host, receive: Receiver, matched: () => void) {
     sync()
   }
 
-  function accept(client: DataConnection) {
+  function accept(client: DataConnection, approved?: Approved) {
     const drop = () => {
       if (clients.delete(client) && !closed) presence()
       client.close()
@@ -417,6 +421,8 @@ function startRoom(host: Host, receive: Receiver, matched: () => void) {
           return play(data, client)
         }
         if (!('code' in data) || data.code !== host.code) return drop()
+        if (approved && (approved.purpose !== data.type ||
+            (data.type === 'resume' && approved.token !== data.token))) return drop()
         let role: Visitor
         if (data.type === 'watch' && !isPublic) {
           if (clients.size >= 8) throw new RangeError('Too many screens are watching.')
@@ -500,7 +506,7 @@ function startRoom(host: Host, receive: Receiver, matched: () => void) {
 
 /** PeerServer only introduces browsers. All names, prompts and strokes travel
  * over their ordered WebRTC data channel, after it opens. */
-export function openPeer(request: Join, receive: Receiver, lost: () => void) {
+export function openPeer(request: Join, receive: Receiver, lost: (pause?: string) => void, onRelay?: () => void) {
   let peer: Peer | undefined
   let room: ReturnType<typeof startRoom> | undefined
   let link: DataConnection | undefined
@@ -518,14 +524,35 @@ export function openPeer(request: Join, receive: Receiver, lost: () => void) {
   const tried: string[] = []
   const contested = new Set<string>()
   let openingPublic = false
-  const timeout = window.setTimeout(() => {
-    if (ready || request.type === 'resume') disconnected()
-    else fail('Couldn’t connect. Check your network and try again.')
-  }, request.type === 'resume' ? 9000 : 20_000)
+  let life: AbortController | undefined
+  let usingRelay = false
+  let tryRelay: (() => boolean) | undefined
+  let timeout: number
+  function deadline(ms: number) {
+    clearTimeout(timeout)
+    timeout = window.setTimeout(() => {
+      // A late signaling answer may leave less than the normal six-second
+      // grace period before a saved seat would otherwise start over.
+      if (tryRelay?.()) return
+      if (usingRelay && !ready) relayFailed()
+      else if (ready || request.type === 'resume') disconnected()
+      else fail('Couldn’t connect. Check your network and try again.')
+    }, ms)
+  }
+  deadline(request.type === 'resume' ? 9000 : 20_000)
+
+  function relayFailed(error?: unknown) {
+    if (closed) return
+    const message = relayMessage(error)
+    close(true) // Give cancellation metadata time to reach the other screen.
+    if (request.type === 'resume' || request.type === 'watch') lost(message)
+    else receive({ type: 'error', message, fatal: true })
+  }
 
   function close(flush = false) {
     if (closed) return
     closed = true
+    life?.abort()
     clearTimeout(timeout)
     clearTimeout(retry)
     clearTimeout(probeTimer)
@@ -566,6 +593,10 @@ export function openPeer(request: Join, receive: Receiver, lost: () => void) {
     const problem = validateName(request.name) || validateOptions(request.difficulty, request.rounds, request.turnSeconds)
     if (problem) return fail(problem)
     openingPublic = false
+    life?.abort()
+    if (usingRelay) deadline(20_000)
+    usingRelay = false
+    tryRelay = undefined
     const old = peer
     peer = undefined
     link = undefined
@@ -600,14 +631,29 @@ export function openPeer(request: Join, receive: Receiver, lost: () => void) {
             : '')
       if (!/^[A-Z2-9]{5}$/.test(code)) return fail('Enter a five-character room code.')
       if (!('RTCPeerConnection' in window)) return fail('This browser can’t connect to another screen.')
-      const client = new Peer(host ? hostKey(code) : prefix + random(24), { secure: true, debug: 0 })
+      life?.abort()
+      life = new AbortController()
+      const { signal } = life
+      const client = new Peer(host ? hostKey(code) : prefix + random(24), peerOptions)
       peer = client
       function current() {
         return !closed && peer === client
       }
+      const admit = host && relayHost(client, {
+        guests: host.guests,
+        permits(purpose) {
+          if (purpose === 'watch') return host.setup.type === 'mirror' || !host.setup.public
+          if (host.setup.type !== 'create') return false
+          if (purpose === 'resume') return host.guests.length > 0
+          if (purpose === 'joinPublic') return !!host.setup.public && !host.game
+          return purpose === 'join' && host.guests.length < MAX_PLAYERS - 1
+        },
+      }, signal)
       client.on('connection', (incoming) => {
-        if (current() && room) room.accept(incoming)
-        else incoming.close()
+        if (!current()) return incoming.close()
+        if (!admit) return receiveOffer(incoming)
+        if (!room) return incoming.close()
+        admit(incoming, (approved) => room?.accept(incoming, approved))
       })
       client.on('call', (call) => call.close())
       client.on('open', () => {
@@ -630,17 +676,49 @@ export function openPeer(request: Join, receive: Receiver, lost: () => void) {
           } else start()
           return
         }
-        const channel = client.connect(hostKey(code), { reliable: true })
+        connect()
+      })
+      // The signaling service has to return an answer before we can
+      // distinguish a blocked direct route from a missing room.
+      function connect(approval?: Awaited<ReturnType<typeof requestMatchRelay>>) {
+        const channel = connectGuest(client, hostKey(code), request, approval)
         link = channel
+        const pc = channel.peerConnection
+        let opened = false
+        function fallback() {
+          if (!current() || link !== channel || opened || !relayEnabled || usingRelay || !pc?.remoteDescription)
+            return false
+          usingRelay = true
+          tryRelay = undefined
+          link = undefined
+          channel.close()
+          onRelay?.()
+          deadline(125_000)
+          void requestMatchRelay(client, hostKey(code), request, signal).then((grant) => {
+            if (!current()) return
+            deadline(20_000)
+            connect(grant)
+          }).catch((error) => {
+            if (current()) relayFailed(error)
+          })
+          return true
+        }
+        if (relayEnabled && !approval && pc) {
+          tryRelay = fallback
+          onDirectRouteStalled(pc, signal, fallback)
+        }
         channel.on('iceStateChanged', (state) => {
-          if (current() && ready && state === 'disconnected' && !document.hidden) refresh()
+          if (current() && link === channel && ready && state === 'disconnected' && !document.hidden) refresh()
         })
         channel.on('open', () => {
+          if (link !== channel) return
+          tryRelay = undefined
+          opened = true
           if (current() && ('code' in request || request.type === 'joinPublic'))
             sendTo(channel, { ...request, code })
         })
         channel.on('data', (raw) => {
-          if (!current()) return
+          if (!current() || link !== channel) return
           try {
             if (typeof raw !== 'string' || raw.length > 2_000_000) return fail('Invalid room data.')
             const data = JSON.parse(raw) as Response | Transfer
@@ -722,17 +800,19 @@ export function openPeer(request: Join, receive: Receiver, lost: () => void) {
             fail('Invalid room data.')
           }
         })
-        channel.on('error', () => {
-          if (current() && !ready && request.type === 'joinPublic') return search()
-          if (current()) disconnected()
-        })
-        channel.on('close', () => {
-          if (current() && !ready && request.type === 'joinPublic') return search()
-          if (current()) disconnected()
-        })
-      })
+        function ended() {
+          if (!current() || link !== channel || fallback()) return
+          if (approval && !ready) return relayFailed()
+          if (!ready && request.type === 'joinPublic') return search()
+          disconnected()
+        }
+        channel.on('error', ended)
+        channel.on('close', ended)
+      }
       client.on('error', (err) => {
         if (!current()) return
+        // Per-channel handlers own ICE failure, including temporary signaling offers.
+        if (!host && err.type === 'webrtc' && (link || usingRelay)) return
         // A failed incoming negotiation must not end an existing match.
         if (ready && host && (err.type === 'webrtc' || err.type === 'peer-unavailable')) return
         // Signaling loss is followed by 'disconnected'. Established data

@@ -18,7 +18,7 @@ An installable drawing and guessing game for a roomful of people on one phone or
 - **Leave** removes a player and their score from a group. Everyone else keeps playing. If the artist leaves, the next artist draws. If only one active player remains and others are waiting, the next game starts with them. A game needs at least two people. Leaving a two-person game with nobody waiting closes the room.
 - Tap **Guessed it!** for a correct spoken answer and select the winner when several people are guessing. There is no microphone or voice recording. Other players can also type an answer on their phones. The first correct guess ends the turn.
 - Pick easy, medium or hard. Scored games have 1–10 rounds with three by default. Each player draws once per round. Every turn offers three prompts. Choosing one starts the clock if enabled. Set **Seconds per turn** from 1 to 3,600 before play. The default is 60.
-- Turn on **Kids mode** on the device that needs it, at setup or before the artist taps **I’m ready**. This preference stays on that device. It works with the same words, difficulty and scoring. Tap a speaker to hear the word using the browser’s speech synthesis. Headphones keep it private. Speech depends on the device’s English voices and the game’s sound setting.
+- **Kids mode** starts on for new players. You can switch it off during setup or before the artist taps **I’m ready**. Each device remembers its own choice. It works with the same words, difficulty and scoring. Tap a speaker to hear the word using the browser’s speech synthesis. Headphones keep it private. Speech depends on the device’s English voices and the game’s sound setting.
 - Each word starts with a picture icon. Tap it to see a large picture and reveal just that thumbnail. All 336 prompts have offline pictures made with device emoji and small vector drawings. No image search or voice library is needed. Only the artist sees these controls. Looking before choosing a word keeps the timer stopped. During drawing, the clock keeps running.
 - Tap **?** for scoring and rules. A correct guess earns the artist 50 points and the guesser 100 plus one point per second left in the first minute. Shorter turns award only the seconds left on the clock. On a 90-second turn a guess after 10 seconds earns 150 points, and a guess after 70 seconds earns 100. A timeout earns neither player any points.
 - Draw with a finger, mouse or pen. With a keyboard, focus the canvas and press Space to lower or lift the pen. Move with the arrow keys and hold Shift for larger steps. Use the toolbar arrow keys to pick a color or tool.
@@ -47,6 +47,14 @@ The Pages tests use a local signaling fixture and Chromium’s WebRTC data chann
 ### Live rooms on Pages
 
 The host phone keeps the game state and timer. PeerJS Cloud introduces the browsers, which exchange moves over encrypted WebRTC data channels. Public discovery supports eight simultaneous waiting hosts per site for each combination of game settings. A waiting slot carries only a room code and is released on match or departure. Private hosts and TV sessions never advertise. Network addresses and connection metadata are visible to the signaling infrastructure and peers. Restrictive networks can prevent a direct connection. Pass & play works offline.
+
+### Backup connection
+
+Phones and browser TVs try a direct connection first. If the host answers but the network blocks the connection, both screens can complete **Verify to connect**. The game then tries an encrypted WebRTC connection through Cloudflare TURN. A returning player keeps their saved seat and score. If you cancel verification during a reconnect, use **Retry now** when both screens are ready. Offline Pass & play and direct Chromecast need no relay.
+
+The Pages workflow uses the public Actions variable `TURN_WORKER_URL` for `VITE_TURN_WORKER_URL`. Doodle Dash shares the [Tic-Tac-Toe relay service](https://github.com/ChrisAwad/Tic-Tac-Toe/tree/main/turn-worker) with Boxes. The game adapts its v1 admission protocol to give each host–guest pair a separate verification, including new players and browser TVs. A returning guest proves possession of their saved seat without putting the token in signaling or Worker requests. Each browser keeps its own temporary credentials in memory. The TURN key and Turnstile secret stay on the Worker.
+
+For a separate deployment, configure the Worker's allowed origin and the Turnstile hostname for your site. Leave the URL unset to use the standard PeerJS configuration. For the isolated browser tests set `VITE_TURN_WORKER_URL=https://relay.example` in the environment of both the build and test commands. The tests intercept the Worker and verification requests and use local WebRTC channels.
 
 ### Returning to a game
 

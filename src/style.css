@@ -1381,6 +1381,17 @@
   .modal p {
     margin-block: 14px;
   }
+  .relay-check {
+    width: min(420px, calc(100% - 16px));
+    padding: 20px clamp(8px, 3vw, 18px);
+  }
+  .relay-check h1 {
+    font-size: 1.7rem;
+  }
+  .relay-check > div {
+    min-height: 68px;
+    margin-bottom: 18px;
+  }
   .modal .primary {
     font-size: 1.27rem;
     min-height: 54px;

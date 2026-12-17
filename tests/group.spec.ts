@@ -37,7 +37,7 @@ async function invitation(page: Page, code: string) {
 
 async function pick(artist: Page) {
   await press(artist, 'I’m ready')
-  const choices = artist.locator('.choices > button')
+  const choices = artist.locator('.pick-word')
   await expect(choices).toHaveCount(3)
   const word = await choices.first().innerText()
   await choices.first().click()
@@ -118,10 +118,10 @@ test('QR guests watch until a fresh game, then keep playing through guest and ho
     await expect(host.locator('.scores b')).toHaveText(['50 pts', /^1\d\d pts$/])
     await press(host, 'Next turn')
     await press(guest, 'I’m ready')
-    await expect(guest.locator('.choices > button')).toHaveCount(3)
+    await expect(guest.locator('.pick-word')).toHaveCount(3)
     await expect(fourth.getByText('Bea is picking a word…')).toBeVisible()
     await expect(fourth.locator('.choices')).toHaveCount(0)
-    await guest.locator('.choices > button').first().click()
+    await guest.locator('.pick-word').first().click()
     await press(guest, 'Guessed it!')
     await press(guest, 'Next turn')
     await expect(host.locator('.round-tag')).toContainText('Round 2 of 3')

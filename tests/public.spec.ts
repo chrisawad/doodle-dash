@@ -85,6 +85,41 @@ test('difficulty, rounds and turn length must each match a waiting game', async 
   }
 })
 
+test('public discovery still finds the room when the lobby cannot open a data channel', async ({
+  page: host,
+  browser,
+  baseURL,
+}) => {
+  test.skip(!pages || process.env.SIMULATE_RTC === '1', 'Requires Pages and native WebRTC')
+  const guest = await browser.newPage({ ...phone, baseURL })
+  try {
+    await Promise.all([setup(host), setup(guest)])
+    await Promise.all([enterPublic(host, 'Ash'), enterPublic(guest, 'Fern')])
+    await joinAndWait(host)
+    // Allow only offers through the lobby. A room can still negotiate its own
+    // route, but neither lobby peer can complete a WebRTC handshake.
+    await Promise.all([host, guest].map(page => page.evaluate(() => {
+      const send = WebSocket.prototype.send
+      WebSocket.prototype.send = function (data) {
+        if (typeof data === 'string') {
+          const frame = JSON.parse(data)
+          if (frame.dst?.startsWith('doodle-dash-lobby-')) {
+            if (frame.type !== 'OFFER') return
+            if (frame.payload?.metadata?.code) document.documentElement.dataset.inviteSent = 'yes'
+          }
+        }
+        send.call(this, data)
+      }
+    })))
+    await press(guest, 'Join public game')
+    await expect(guest.getByText('Ash is picking a word…')).toBeVisible({ timeout: 15_000 })
+    await expect(host.locator('html')).toHaveAttribute('data-invite-sent', 'yes')
+    await expect(host.locator('.scores li > span')).toHaveText(['Ash', 'Fern'])
+  } finally {
+    await guest.close()
+  }
+})
+
 test('simultaneous public joins make one game even with different Kids preferences', async ({
   page,
   browser,
@@ -96,7 +131,7 @@ test('simultaneous public joins make one game even with different Kids preferenc
     // A second player can reach the listing before the first player gets OPEN.
     await Promise.all([setup(page, 900), setup(other, 900)])
     await Promise.all([enterPublic(page, 'Leaf'), enterPublic(other, 'Snow')])
-    await page.locator('label[for=kids]').click()
+    await other.locator('label[for=kids]').click()
     await expect(page.locator('#kids')).toBeChecked()
     await expect(other.locator('#kids')).not.toBeChecked()
     await Promise.all([page, other].map((p) => press(p, 'Join public game')))
@@ -115,7 +150,7 @@ test('simultaneous public joins make one game even with different Kids preferenc
 
 async function solveTurn(artist: Page, guesser: Page, player: string) {
   await press(artist, 'I’m ready')
-  const choices = artist.locator('.choices > button')
+  const choices = artist.locator('.pick-word')
   await expect(choices).toHaveCount(3)
   await expect(guesser.locator('.choices')).toHaveCount(0)
   const word = (await choices.first().textContent())!

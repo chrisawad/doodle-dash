@@ -50,11 +50,11 @@ async function tvScreen(page: Page, beforeOpen?: (screen: Page) => Promise<void>
   await press(page, 'Close')
   return screen
 }
-async function pick(page: Page) {
+async function pick(page: Page, kids = true) {
   await press(page, 'I’m ready')
-  const options = page.locator('.choices>button')
+  const options = page.locator(kids ? '.pick-word' : '.choices > button')
   await expect(options).toHaveCount(3)
-  await expect(page.locator('.kid-choice, .speak-word, .see-word')).toHaveCount(0)
+  if (!kids) await expect(page.locator('.kid-choice, .speak-word, .see-word')).toHaveCount(0)
   const words = await options.allTextContents()
   expect(new Set(words).size).toBe(3)
   await options.first().click()
@@ -118,6 +118,21 @@ async function mockSpeech(page: Page) {
 const speechCalls = (page: Page) =>
   page.evaluate(() => (window as typeof window & { speechCalls: string[] }).speechCalls)
 
+test('Kids mode starts on and remembers an opt-out across reloads and game modes', async ({ page }) => {
+  await page.goto(root)
+  const kids = page.getByRole('switch', { name: 'Kids mode' })
+  await expect(kids).toBeChecked()
+  await page.locator('label[for=kids]').tap()
+  await expect(kids).not.toBeChecked()
+  await page.reload()
+  await expect(kids).not.toBeChecked()
+  await page.getByText('2–8 phones').click()
+  await expect(kids).not.toBeChecked()
+  await page.locator('label[for=kids]').tap()
+  await page.reload()
+  await expect(kids).toBeChecked()
+})
+
 test('Kids mode belongs to the device and lets the artist hear and preview the original words privately', async ({
   page,
   browser,
@@ -128,9 +143,7 @@ test('Kids mode belongs to the device and lets the artist hear and preview the o
   await page.getByText('2–8 phones').click()
   await page.getByPlaceholder('Enter your name').fill('Ana')
   await expect(page.locator('#easy')).toBeChecked()
-  await expect(page.locator('#kids')).not.toBeChecked()
-  await page.locator('label[for=kids]').click()
-  await expect(page.locator('#easy')).toBeChecked()
+  await expect(page.locator('#kids')).toBeChecked()
   await page.locator('label[for=medium]').click()
   await expect(page.locator('#medium')).toBeChecked()
   await expect(page.locator('#kids')).toBeChecked()
@@ -142,6 +155,8 @@ test('Kids mode belongs to the device and lets the artist hear and preview the o
     await prepare(guest)
     await mockSpeech(guest)
     await guest.goto(root + '?join=' + code)
+    await expect(guest.locator('#kids')).toBeChecked()
+    await guest.locator('label[for=kids]').click()
     await expect(guest.locator('#kids')).not.toBeChecked()
     await guest.getByPlaceholder('Enter your name').fill('Ben')
     await press(guest, 'Join game')
@@ -210,7 +225,7 @@ test('Kids mode belongs to the device and lets the artist hear and preview the o
     await expect(page.getByText('Ben guessed it!')).toBeVisible()
     await press(guest, 'Next turn')
     await expect(guest.locator('#kids')).not.toBeChecked()
-    await pick(guest)
+    await pick(guest, false)
     await expect(page.locator('.kid-choice, .speak-word, .see-word')).toHaveCount(0)
   } finally {
     await Promise.all([guest.close(), tv.close()])
@@ -227,8 +242,6 @@ test('Kids mode preserves hard difficulty and works on a small phone without spe
   })
   await page.goto(root)
   expect(await page.evaluate(() => typeof window.speechSynthesis)).toBe('undefined')
-  await page.locator('label[for=kids]').tap()
-  await page.reload()
   await expect(page.locator('#kids')).toBeChecked()
   await page.getByPlaceholder('Player 1').fill('Ada')
   await page.getByPlaceholder('Player 2').fill('Sam')
@@ -360,7 +373,7 @@ test('Just for fun shares ink with the TV, keeps prompts private and makes the t
     for (const [action, title] of [['Guessed it!', 'Guessed it!'], ['Reveal word', 'Word revealed!']]) {
       await expect(page.getByText('Who’s drawing next?')).toBeVisible()
       await press(page, 'I’m ready')
-      const choices = page.locator('.choices > button')
+      const choices = page.locator('.pick-word')
       await expect(choices).toHaveCount(3)
       const words = await choices.allTextContents()
       await expect(tv.getByText('Choosing a secret word…')).toBeVisible()
@@ -478,7 +491,7 @@ test('a waiting player can change the 8× loop on their phone and TV until the n
     expect(await complete(tv)).toBe(true)
 
     await press(guest, 'I’m ready')
-    const choices = guest.locator('.choices > button')
+    const choices = guest.locator('.pick-word')
     await expect(choices).toHaveCount(3)
     const words = await choices.allTextContents()
     await expect(guest.locator('.art-replay')).toHaveCount(0)
@@ -835,7 +848,7 @@ test('a guest casting moves both phones’ game sounds to TV and recovers the bo
     await press(host, 'Create room')
     await guest.goto(root + '?join=' + (await host.locator('.room-code').innerText()))
     await guest.getByPlaceholder('Enter your name').fill('Ben')
-    await guest.locator('label[for=kids]').click()
+    await expect(guest.locator('#kids')).toBeChecked()
     await press(guest, 'Join game')
     await expect(guest.getByText('Ana is picking a word…')).toBeVisible()
     await press(guest, 'Cast to TV')
@@ -1173,6 +1186,7 @@ test('phones and desktop keep two rows of eight colors, canvas and controls with
     [320, 568],
     [360, 740],
     [390, 844],
+    [412, 915],
   ]) {
     await page.setViewportSize({ width, height })
     const rows = await colors.evaluateAll((buttons) => {
@@ -1185,6 +1199,14 @@ test('phones and desktop keep two rows of eight colors, canvas and controls with
       return [...grid.values()].map((row) => row.size)
     })
     expect(rows, `${width}×${height}`).toEqual([8, 8])
+    if (height >= 740 && width < 500) {
+      const logo = (await page.locator('main > h1 .brand').boundingBox())!
+      const controls = (await page.locator('.utility').boundingBox())!
+      const board = (await page.locator('.game-row').boundingBox())!
+      expect(logo.width).toBeGreaterThanOrEqual(width >= 390 ? 275 : 165)
+      expect(logo.y).toBeGreaterThanOrEqual(controls.y + controls.height)
+      expect(logo.y + logo.height).toBeLessThanOrEqual(board.y)
+    }
     await expect(page.getByRole('toolbar', { name: 'Drawing tools' })).toBeInViewport({ ratio: 0.95 })
     await expect(page.getByRole('timer')).toBeInViewport()
     const controls = page.locator('.secret')

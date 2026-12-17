@@ -139,7 +139,7 @@ export function Setup({ mode, onMode, initial, ref }: {
   initial?: SetupDraft
   ref: Ref<() => SetupDraft>
 }) {
-  const { status, error } = useSession()
+  const { status, error, relayPending } = useSession()
   const [rounds, setRounds] = useState(initial?.rounds ?? 3)
   const [casual, setCasual] = useState(initial?.casual ?? false)
   const [timed, setTimed] = useState(initial?.timed ?? false)
@@ -461,6 +461,7 @@ export function Setup({ mode, onMode, initial, ref }: {
           We’ll match your difficulty, rounds and timer or open a game for you.
         </p>
       )}
+      {busy && relayPending && <p role="status">Room found. Connecting through the backup relay…</p>}
       {error && (
         <p role="alert" className="error">
           {error}

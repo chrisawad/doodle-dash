@@ -49,18 +49,21 @@ function Reconnecting() {
   const { rejoin, seat } = useSession()
   if (!rejoin) return null
   const { code, attempt, phase, canReload } = rejoin
-  const busy = phase === 'manual' || phase === 'syncing'
+  const busy = phase === 'manual' || phase === 'syncing' || phase === 'relay'
   const active = busy || phase === 'trying'
-  const message =
-    phase === 'offline'
-      ? 'Your phone appears offline. Check your connection or try again now.'
-      : phase === 'syncing'
-        ? 'Connected! Catching up on the drawing and scores…'
-        : phase === 'waiting'
-          ? 'No answer yet. We’ll try again automatically.'
-          : seat === 0
-            ? 'Restoring your room so the other players can reconnect.'
-            : 'Looking for the host. Keep Doodle Dash open on both devices.'
+  const looking = seat === 0
+    ? 'Restoring your room so the other players can reconnect.'
+    : 'Looking for the host. Keep Doodle Dash open on both devices.'
+  const message = {
+    relay: 'Waiting for both screens to finish verifying the backup connection.',
+    paused: rejoin.reason,
+    offline: 'Your phone appears offline. Check your connection or try again now.',
+    syncing: 'Connected! Catching up on the drawing and scores…',
+    waiting: 'No answer yet. We’ll try again automatically.',
+    trying: looking,
+    manual: looking,
+  }[phase]
+  const label = { relay: 'Connecting…', manual: 'Retrying…', syncing: 'Syncing…' }
   return (
     <section className="panel center reconnect">
       <h2>Reconnecting to your room…</h2>
@@ -71,7 +74,7 @@ function Reconnecting() {
       <p id="rejoin-message" role="status">{message}</p>
       <button className="btn primary" aria-describedby="rejoin-message" aria-disabled={busy} onClick={retryRoom}>
         <RefreshCw aria-hidden="true" />
-        {phase === 'manual' ? 'Retrying…' : phase === 'syncing' ? 'Syncing…' : 'Retry now'}
+        {busy ? label[phase] : 'Retry now'}
       </button>
       {canReload && (
         <button className="btn" onClick={reloadRoom}>

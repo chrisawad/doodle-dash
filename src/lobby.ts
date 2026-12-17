@@ -1,12 +1,21 @@
-import { Peer } from 'peerjs'
+import { Peer, type DataConnection } from 'peerjs'
 import { TURN_SECONDS, type Difficulty } from './game.ts'
+import { peerOptions } from './relay.ts'
 
 // Only waiting hosts occupy slots. The player connection uses the room's
 // independent peer, so the slot can be released as soon as a guest joins.
 const slots = 8
 const offline = 'Couldn’t reach the game service. Check your internet connection.'
-const options = { secure: true, debug: 0 } as const
+const lookupLabel = 'doodle-dash-lookup-v1'
+const inviteLabel = 'doodle-dash-invite-v1'
+const uuid = /^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/i
 type Settings = { difficulty: Difficulty; rounds: number; turnSeconds?: number }
+
+function expire(channel: DataConnection) {
+  const timer = window.setTimeout(() => channel.close(), 8000)
+  channel.on('close', () => clearTimeout(timer))
+  channel.on('error', () => channel.close())
+}
 
 function lobbyId({ difficulty, rounds, turnSeconds = TURN_SECONDS }: Settings) {
   // Only matching settings share slots. Kids mode and nicknames never enter discovery.
@@ -43,7 +52,7 @@ export function advertise(
     if (slot === slots) return fail('These games are busy. Try another nickname or try again shortly.')
     try {
       const id = prefix + slot
-      const candidate = new Peer(id, options)
+      const candidate = new Peer(id, peerOptions)
       peer = candidate
       const active = () => !stopped && candidate === peer
       candidate.on('open', () => {
@@ -53,13 +62,26 @@ export function advertise(
       })
       candidate.on('call', (call) => call.close())
       candidate.on('connection', (channel) => {
-        if (!active()) return channel.close()
-        const expiry = window.setTimeout(() => channel.close(), 8000)
-        channel.on('close', () => clearTimeout(expiry))
-        channel.on('error', () => channel.close())
+        if (!active() || channel.label === inviteLabel) return channel.close()
+        expire(channel)
         // The signaling service can route a connection to our ID before
         // acknowledging it. Do not expose the code until ready() has opened
         // the game itself, even when the data channel opens first.
+        if (channel.label === lookupLabel) {
+          const lookup = channel.metadata?.lookup
+          if (typeof lookup !== 'string' || !uuid.test(lookup) ||
+              !channel.peer.startsWith(prefix) || !uuid.test(channel.peer.slice(prefix.length))) return
+          // Offer metadata travels over signaling. Only the actual game
+          // needs to negotiate a relay if a direct route is blocked.
+          const reply = () => {
+            if (!active()) return
+            expire(candidate.connect(channel.peer, { label: inviteLabel, serialization: 'json', metadata: { lookup, code } }))
+          }
+          if (candidate.open) reply()
+          else candidate.once('open', reply)
+          return
+        }
+        // Older searchers only understand replies over the data channel.
         const offer = () => {
           if (active() && channel.open) channel.send(code)
         }
@@ -108,6 +130,7 @@ export function findPublic(
   let stopped = false
   const timers: number[] = []
   const missed = new Set<string>()
+  const lookups = new Map<string, string>()
   function stop() {
     stopped = true
     for (const timer of timers) clearTimeout(timer)
@@ -127,28 +150,33 @@ export function findPublic(
     missed.add(id)
     if (missed.size === slots) noMatch()
   }
+  function accept(id: string, code: unknown) {
+    if (stopped || !lookups.delete(id)) return
+    if (typeof code !== 'string' || !/^[A-Z2-9]{5}$/.test(code) || excluded.includes(code)) return skip(id)
+    stop()
+    found(code)
+  }
   function probe(id: string) {
     if (!peer || stopped) return
-    const channel = peer.connect(id, { reliable: true })
-    channel.on('close', () => skip(id))
-    channel.on('error', () => skip(id))
-    channel.on('data', (code) => {
-      if (stopped) return
-      if (typeof code !== 'string' || !/^[A-Z2-9]{5}$/.test(code) || excluded.includes(code)) {
-        channel.close()
-        return skip(id)
-      }
-      stop()
-      found(code)
-    })
+    const lookup = crypto.randomUUID()
+    lookups.set(id, lookup)
+    const channel = peer.connect(id, { reliable: true, label: lookupLabel, metadata: { lookup } })
+    // A failed data channel can still be followed by a signaling reply.
+    channel.on('error', () => channel.close())
+    channel.on('data', (code) => accept(id, code))
   }
   queueMicrotask(() => {
     if (stopped) return
     try {
       const timer = window.setTimeout(() => fail(offline), 9000)
       timers.push(timer)
-      peer = new Peer(prefix + crypto.randomUUID(), options)
-      peer.on('connection', (channel) => channel.close())
+      peer = new Peer(prefix + crypto.randomUUID(), peerOptions)
+      peer.on('connection', (channel) => {
+        const lookup = lookups.get(channel.peer)
+        if (channel.label !== inviteLabel || !lookup || channel.metadata?.lookup !== lookup) return channel.close()
+        expire(channel)
+        accept(channel.peer, channel.metadata.code)
+      })
       peer.on('call', (call) => call.close())
       peer.on('disconnected', () => fail(offline))
       peer.on('error', (error) => {

@@ -135,3 +135,35 @@
     display: none;
   }
 }
+
+/* On tall phones the wordmark has its own row below the controls.
+   Reserve enough height for the 4:3 canvas, both palettes and the scores. */
+@media (orientation: portrait) and (min-height: 710px) and (max-width: 745px) {
+  .app.drawing:not(.tv-mode) .utility + main > h1 {
+    position: static;
+    translate: none;
+    clip-path: none;
+    height: auto;
+    width: min(86%, clamp(170px, calc(300dvh - 225dvw - 1350px), 385px));
+    max-width: none;
+  }
+}
+@media (orientation: portrait) and (min-height: 710px) and (max-height: 810px) {
+  .drawing:not(.tv-mode) main {
+    gap: 6px;
+  }
+  .drawing:not(.tv-mode) .utility {
+    margin-block-end: 7px;
+  }
+  .drawing:not(.tv-mode) .play-area {
+    gap: 6px;
+  }
+  .drawing:not(.tv-mode) .ink-toolbar {
+    margin-block: 8px 4px;
+  }
+}
+@media (orientation: landscape) and (min-width: 540px) {
+  .drawing:not(.tv-mode) .utility + main > h1 {
+    width: clamp(208px, 38dvh, 330px);
+  }
+}
