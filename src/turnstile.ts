@@ -1,5 +1,6 @@
 import { RelayCanceled } from '@chrisawad/multiplayer/feedback'
 import { loadTurnstile } from '@chrisawad/multiplayer/turnstile'
+import { mountConnectionHelp } from './ConnectionHelp.tsx'
 
 // Keep Doodle Dash’s responsive dialog. The package loads the widget and
 // serializes checks for devices joining at the same time.
@@ -11,6 +12,7 @@ export async function verifyRelayPlayer(sitekey: string, binding: string, signal
   dialog.setAttribute('aria-labelledby', 'relay-verification-title')
   dialog.innerHTML =
     '<h1 id="relay-verification-title">Verify to connect</h1><p>These devices need a backup connection. Complete the check on both screens to join the game.</p><div></div><form method="dialog"><button class="btn" type="submit">Cancel</button></form>'
+  const unmountHelp = mountConnectionHelp(dialog)
   const events = new AbortController()
   let api: Awaited<ReturnType<typeof loadTurnstile>> | undefined
   let widget: string | undefined
@@ -44,6 +46,7 @@ export async function verifyRelayPlayer(sitekey: string, binding: string, signal
     try {
       if (widget !== undefined) api?.remove(widget)
     } finally {
+      unmountHelp()
       dialog.close()
       dialog.remove()
     }

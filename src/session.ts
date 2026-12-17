@@ -33,7 +33,7 @@ type Session = {
   isPublic: boolean
   status: Status
   rejoin?: Rejoin
-  relayPending: boolean
+  relayStatus?: 'pending' | 'failed'
   players: boolean[]
   invite: string
   error: string
@@ -50,7 +50,7 @@ const initial: Omit<Session, 'replaySpeed'> = {
   isPublic: false,
   status: 'idle',
   rejoin: undefined,
-  relayPending: false,
+  relayStatus: undefined,
   players: [false, false],
   invite: '',
   error: '',
@@ -187,7 +187,7 @@ class Connection {
       if (!manual && !navigator.onLine) return this.reconnecting('offline')
       this.attempts++
       this.reconnecting(manual ? 'manual' : 'trying')
-    } else set(this.shared ? { tvStatus: 'connecting' } : { status: 'connecting', rejoin: undefined, relayPending: false })
+    } else set(this.shared ? { tvStatus: 'connecting' } : { status: 'connecting', rejoin: undefined, relayStatus: undefined })
     const version = ++this.generation
     const receive = (data: Response, pendingInk?: Ink[]) => {
       if (version !== this.generation) return
@@ -215,7 +215,7 @@ class Connection {
               seat: data.role,
               code: data.code,
               isPublic: !!data.public,
-              relayPending: false,
+              relayStatus: undefined,
               status: pending ? 'reconnecting' : 'connected',
               error: '',
             })
@@ -290,7 +290,10 @@ class Connection {
         )
       } else {
         this.reset()
-        set({ error: pause || 'Couldn’t connect. Check your connection and try again.' })
+        set({
+          error: pause || 'Couldn’t connect. Check your connection and try again.',
+          relayStatus: pause ? 'failed' : undefined,
+        })
       }
     }
     if (import.meta.env.VITE_STATIC === 'true') {
@@ -300,7 +303,7 @@ class Connection {
           this.peer = openPeer(handshake, receive, lost, () => {
             if (version !== this.generation) return
             if (retry) this.reconnecting('relay')
-            else set({ relayPending: true })
+            else set({ relayStatus: 'pending' })
           })
         })
         .catch(() => {
@@ -337,7 +340,7 @@ class Connection {
       updateAudio(false)
       set({
         status: 'idle',
-        relayPending: false,
+        relayStatus: undefined,
         rejoin: undefined,
         seat: null,
         code: '',
@@ -373,7 +376,7 @@ onCast(() => {
 })
 
 export function connect(request: Join) {
-  set({ error: '' })
+  clearError()
   if (!navigator.onLine) {
     set({ error: 'Connect to the internet to use another screen.' })
     return
@@ -389,7 +392,7 @@ export function stopMirror() {
   mirror.reset()
 }
 export function clearError() {
-  set({ error: '' })
+  set({ error: '', relayStatus: undefined })
 }
 export function leave() {
   stopCast()

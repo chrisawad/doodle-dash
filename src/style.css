@@ -1443,6 +1443,49 @@
     min-height: 68px;
     margin-bottom: 18px;
   }
+  .relay-check .connection-help {
+    margin-top: 14px;
+  }
+  .connection-help {
+    grid-column: 1 / -1;
+    inline-size: 100%;
+    text-align: left;
+  }
+  .connection-help summary {
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    gap: 6px;
+    min-block-size: 44px;
+    cursor: pointer;
+    color: #58349a;
+    font-weight: 900;
+    border-radius: 12px;
+  }
+  .connection-help summary::-webkit-details-marker {
+    display: none;
+  }
+  .connection-help svg {
+    width: 18px;
+    height: 18px;
+  }
+  .connection-help[open] svg {
+    rotate: 180deg;
+  }
+  .connection-help[open], .connection-help summary:hover {
+    background: #f1eaff;
+    border-radius: 12px;
+  }
+  .connection-help > div {
+    padding: 0 14px 14px;
+    font-size: 0.95rem;
+  }
+  .connection-help p {
+    margin: 0;
+  }
+  .connection-help p + p {
+    margin-top: 8px;
+  }
   .modal .primary {
     font-size: 1.27rem;
     min-height: 54px;
@@ -2088,7 +2131,7 @@
     padding: 12px 18px 14px;
     justify-items: center;
   }
-  .reconnect > :is(h2, div, p, .primary:last-child) {
+  .reconnect > :is(h2, div, p, .primary:last-of-type) {
     grid-column: 1 / -1;
   }
   .reconnect h2 {

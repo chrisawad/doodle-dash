@@ -22,6 +22,7 @@ import { KidsPreference } from './Kids.tsx'
 import { Setup, Waiting, type SetupDraft } from './Setup.tsx'
 import { Help, Install, Modal, SettingsPanel, TV, type DrawingSide } from './Panels.tsx'
 import { UpdatePrompt } from './UpdatePrompt.tsx'
+import { ConnectionHelp } from './ConnectionHelp.tsx'
 import { useSession, restore, leave, clearError, retryRoom, reloadRoom, castRestart, resetCast } from './session.ts'
 import { Invite, TvInvite, CastInvite } from './Invite.tsx'
 import { castActive, onCast } from './cast.ts'
@@ -81,6 +82,7 @@ function Reconnecting() {
           <RotateCcw aria-hidden="true" /> Reload &amp; rejoin
         </button>
       )}
+      {phase === 'paused' && <ConnectionHelp />}
     </section>
   )
 }

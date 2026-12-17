@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { expect, test, type Page } from '@playwright/test'
+import { devices, expect, test, type Page } from '@playwright/test'
 import { peerRelay } from './peer.test.ts'
 
 test.skip(
@@ -13,6 +13,7 @@ const phone = {
   isMobile: true,
   serviceWorkers: 'block' as const,
 }
+const android = { ...phone, userAgent: devices['Pixel 9'].userAgent }
 test.use(phone)
 const press = (page: Page, name: string) => page.getByRole('button', { name, exact: true }).click()
 const hash = (text: string) => createHash('sha256').update(text).digest('hex')
@@ -163,6 +164,7 @@ async function fixture(host: Page, guest: Page, blocked: boolean, pause = false,
   const guests = [guest, ...others.slice(0, -1)]
   await Promise.all(guests.map(async (page, index) => {
     await page.goto(root + '?join=' + code)
+    await expect(page.getByText('Trouble connecting?')).toHaveCount(0)
     await page.getByPlaceholder('Enter your name').fill(['Bea', 'Cal', 'Dee', 'Eva', 'Fay', 'Gia', 'Hal'][index])
   }))
   await Promise.all([
@@ -221,16 +223,50 @@ for (const blocked of [false, true]) {
   })
 }
 
+test('Android connection help stays folded until requested and clears when the room changes', async ({
+  page: host,
+  browser,
+  baseURL,
+}) => {
+  const guest = await browser.newPage({ ...android, baseURL })
+  try {
+    await fixture(host, guest, true, true)
+    const dialog = guest.getByRole('dialog', { name: 'Verify to connect' })
+    await expect(dialog).toBeVisible({ timeout: 15_000 })
+    await expect(host.getByRole('dialog', { name: 'Verify to connect' })).toBeVisible()
+    await expect(host.getByText('Trouble connecting?')).toHaveCount(0)
+    const toggle = guest.getByText('Trouble connecting?')
+    const steps = guest.getByText(/Nearby devices/)
+    await expect(steps).toBeHidden()
+    await toggle.click()
+    await expect(steps).toBeVisible()
+    await expect(dialog).toBeVisible()
+    await press(guest, 'Cancel')
+    await expect(guest.getByRole('alert')).toContainText('backup connection')
+    await expect(toggle).toBeVisible()
+    await expect(steps).toBeHidden()
+    await toggle.press('Enter')
+    await expect(steps).toBeVisible()
+    await toggle.press('Space')
+    await expect(steps).toBeHidden()
+    await guest.locator('#room').clear()
+    await expect(toggle).toHaveCount(0)
+  } finally {
+    await guest.close()
+  }
+})
+
 test('canceling verification on a saved seat closes both dialogs and leaves a manual retry', async ({
   page: host,
   browser,
   baseURL,
 }) => {
   test.setTimeout(50_000)
-  const guest = await browser.newPage({ ...phone, baseURL })
+  const guest = await browser.newPage({ ...android, baseURL })
   try {
     const { calls, matches } = await fixture(host, guest, false, true)
     await expect(guest.getByText('Ana is picking a word…')).toBeVisible()
+    await expect(guest.getByText('Trouble connecting?')).toHaveCount(0)
     const seat = () => guest.evaluate(() => sessionStorage.getItem('dd-seat'))
     const original = await seat()
     // Block both endpoints for new connections only.
@@ -255,10 +291,15 @@ test('canceling verification on a saved seat closes both dialogs and leaves a ma
     await expect(verify(host)).toBeVisible()
     await verify(guest).getByRole('button', { name: 'Cancel' }).click()
     for (const page of [host, guest]) await expect(verify(page)).toHaveCount(0)
+    await expect(guest.getByText(/Nearby devices/)).toBeHidden()
+    await guest.getByText('Trouble connecting?').click()
+    await expect(guest.getByText(/Nearby devices/)).toBeVisible()
     expect(await seat()).toBe(original)
     expect(calls).not.toContain('credentials')
     await press(guest, 'Retry now')
+    await expect(guest.locator('.reconnect details')).toHaveCount(0)
     await expect(verify(guest)).toBeVisible({ timeout: 18_000 })
+    await expect(guest.getByText(/Nearby devices/)).toBeHidden()
     expect(matches.size).toBe(2)
     expect(await seat()).toBe(original)
   } finally {

@@ -20,6 +20,7 @@ import { start, connect, useSession, clearError } from './session.ts'
 import { Face } from './Art.tsx'
 import { GameOptions, useGameOptions } from './GameOptions.tsx'
 import { KidsSwitch } from './Kids.tsx'
+import { ConnectionHelp } from './ConnectionHelp.tsx'
 
 type Mode = 'local' | 'create' | 'join' | 'watch'
 export type SetupDraft = {
@@ -138,7 +139,7 @@ export function Setup({ mode, onMode, initial, ref }: {
   initial?: SetupDraft
   ref: Ref<() => SetupDraft>
 }) {
-  const { status, error, relayPending } = useSession()
+  const { status, error, relayStatus } = useSession()
   const options = useGameOptions(initial)
   const { rounds, timed, seconds, difficulty } = options
   const [casual, setCasual] = useState(initial?.casual ?? false)
@@ -355,7 +356,7 @@ export function Setup({ mode, onMode, initial, ref }: {
           We’ll match your difficulty, rounds and timer or open a game for you.
         </p>
       )}
-      {busy && relayPending && <p role="status">Room found. Connecting through the backup relay…</p>}
+      {busy && relayStatus === 'pending' && <p role="status">Room found. Connecting through the backup relay…</p>}
       {error && (
         <p role="alert" className="error">
           {error}
@@ -365,6 +366,7 @@ export function Setup({ mode, onMode, initial, ref }: {
         {busy ? (publicGame ? 'Finding a game…' : 'Connecting…') : submitLabel}
         <ArrowRight aria-hidden="true" />
       </button>
+      {error && relayStatus === 'failed' && <ConnectionHelp />}
       {!local && !publicGame && (
         <button
           className="text-action"
