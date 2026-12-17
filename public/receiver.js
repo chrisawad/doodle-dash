@@ -358,6 +358,7 @@
   }
 
   // Only short game tones cross the Cast channel. Speech stays on the phone.
+  const audioResumeLimitMs = 700
   let audio = null
   let cue = 0
   let scheduledNotes = 0
@@ -400,7 +401,7 @@
       // A receiver can defer resume until a gesture. Never replay queued
       // countdown ticks or a muted game's celebration when it wakes up.
       if (audio.state === 'suspended') await audio.resume()
-      if (ticket !== cue || audio.state !== 'running' || performance.now() - received > 350) return
+      if (ticket !== cue || audio.state !== 'running' || performance.now() - received > audioResumeLimitMs) return
       const now = audio.currentTime
       notes.forEach((hz, i) => {
         const start = now + i * duration

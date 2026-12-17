@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test'
+import { expect, test, type Page } from '@playwright/test'
 import { createCanvas, loadImage } from '@napi-rs/canvas'
 import { QRCodeSVG } from 'qrcode.react'
 import { createElement } from 'react'
@@ -20,20 +20,10 @@ type Receiver = Window & {
 
 test.use({ hasTouch: true })
 
-test('registered Cast receiver works from static files without a room or video service', async ({ page }) => {
-  // Bundle just the production sender in memory with a test receiver ID. The
-  // rest of the test suite can still use its production build without an ID.
-  const bundle = await build({
-    configFile: false,
-    logLevel: 'silent',
-    publicDir: false,
-    define: { 'import.meta.env.VITE_CAST_APP_ID': JSON.stringify('ABCD1234') },
-    build: { write: false, lib: { entry: 'src/cast.ts', name: 'DoodleCast', formats: ['iife'] } },
-  })
-  const output = Array.isArray(bundle) ? bundle[0] : bundle
-  if (!('output' in output)) throw new Error('No Cast sender bundle.')
-  const tv = await page.context().newPage()
-  const origin = 'https://drawing.example/game/'
+const origin = 'https://drawing.example/game/'
+const ns = 'urn:x-cast:com.doodledash.display'
+
+async function openReceiver(tv: Page) {
   for (const file of ['receiver.html', 'wordmark.svg', 'trophy.svg', 'ghost.svg']) {
     await tv.route(origin + file, (route) => route.fulfill({ path: 'public/' + file }))
   }
@@ -80,7 +70,66 @@ test('registered Cast receiver works from static files without a room or video s
   await tv.clock.install()
   await tv.goto(origin + 'receiver.html')
   expect(await tv.evaluate(() => (window as unknown as Receiver).touchOptimized)).toBe(true)
-  const ns = 'urn:x-cast:com.doodledash.display'
+}
+
+test('the TV accepts a win at 700 ms, drops a later cue and respects mute and disconnect during resume', async ({ page }) => {
+  await openReceiver(page)
+  await page.mouse.click(2, 2)
+  const result = await page.evaluate(async ns => {
+    const receiver = window as unknown as Receiver
+    let now = 0
+    let delay = 0
+    let suspended = false
+    Object.defineProperty(performance, 'now', { value: () => now })
+    // Keep real oscillators but control exactly how long a suspended receiver
+    // spends waking up. An intervening mute or disconnect invalidates the cue.
+    window.AudioContext = class extends AudioContext {
+      override get state(): AudioContextState { return suspended ? 'suspended' : 'running' }
+      override async resume() {
+        now += delay
+        suspended = false
+      }
+    }
+    const win = { type: 'sound', notes: [523, 659, 784, 880, 784, 1047], duration: 0.14 }
+    const mute = () => receiver.deliver(ns, { type: 'sound', notes: [], duration: 0 })
+    const play = async (ms: number, interrupt?: () => void) => {
+      receiver.deliver(ns, { type: 'hello' })
+      delay = ms
+      suspended = true
+      const start = receiver.tones.length
+      receiver.deliver(ns, win)
+      interrupt?.()
+      await Promise.resolve()
+      const tones = receiver.tones.slice(start).map(tone => tone.frequency.value)
+      mute()
+      return tones
+    }
+    return {
+      delayed: await play(500),
+      boundary: await play(700),
+      stale: await play(701),
+      muted: await play(500, mute),
+      disconnected: await play(500, () => receiver.disconnect('phone')),
+    }
+  }, ns)
+  const win = [523, 659, 784, 880, 784, 1047]
+  expect(result).toEqual({ delayed: win, boundary: win, stale: [], muted: [], disconnected: [] })
+})
+
+test('registered Cast receiver works from static files without a room or video service', async ({ page }) => {
+  // Bundle just the production sender in memory with a test receiver ID. The
+  // rest of the test suite can still use its production build without an ID.
+  const bundle = await build({
+    configFile: false,
+    logLevel: 'silent',
+    publicDir: false,
+    define: { 'import.meta.env.VITE_CAST_APP_ID': JSON.stringify('ABCD1234') },
+    build: { write: false, lib: { entry: 'src/cast.ts', name: 'DoodleCast', formats: ['iife'] } },
+  })
+  const output = Array.isArray(bundle) ? bundle[0] : bundle
+  if (!('output' in output)) throw new Error('No Cast sender bundle.')
+  const tv = await page.context().newPage()
+  await openReceiver(tv)
   const status = (requestId: number) =>
     tv.evaluate(
       ({ ns, requestId }) => {
