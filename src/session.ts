@@ -211,6 +211,7 @@ class Connection {
       switch (data.type) {
         case 'welcome': {
           welcomed = true
+          clearTimeout(this.retry)
           this.failures = 0
           this.publicSearch = undefined
           const moved = search && handshake.type === 'resume' && data.code !== handshake.code
@@ -330,8 +331,16 @@ class Connection {
       void import('./peer.ts')
         .then(({ openPeer }) => {
           if (version !== this.generation) return
+          // A TV has no seat token. Its rejoin looks like a first visit to
+          // the transport, which ends a silent watch after 20 seconds. The
+          // first offer can reach the retiring host. Retry it once on the
+          // same 9-second deadline as a returning player, using the same code.
+          if (retry && handshake.type === 'watch' && this.attempts === 1) {
+            this.retry = window.setTimeout(() => lost(), 9_000)
+          }
           this.peer = openPeer(search ?? handshake, receive, lost, () => {
             if (version !== this.generation) return
+            clearTimeout(this.retry) // The relay verification has its own deadline.
             if (retry) this.reconnecting('relay')
             else set({ relayStatus: 'pending' })
           })

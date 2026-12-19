@@ -159,6 +159,61 @@ test('only the host can change settings for the next game while keeping the QR g
   }
 })
 
+test('a watching TV retries the same private room if its first offer during host handoff goes unanswered', async ({
+  page: host, browser, baseURL,
+}) => {
+  test.skip(!pages || process.env.SIMULATE_RTC === '1', 'Requires Pages and native WebRTC')
+  test.setTimeout(45_000)
+  const guest = await browser.newPage({ ...phone, baseURL })
+  const third = await browser.newPage({ ...phone, baseURL })
+  const tv = await browser.newPage({ viewport: { width: 1280, height: 720 }, baseURL })
+  try {
+    await Promise.all([host, guest, third, tv].map(prepare))
+    await tv.clock.install()
+    await host.goto(root)
+    await host.getByText('2–8 phones').click()
+    await host.getByPlaceholder('Enter your name').fill('Ana')
+    await press(host, 'Create room')
+    const code = await host.locator('.room-code').innerText()
+    const invite = root + '?join=' + code
+    await tv.goto(root + '?tv=' + code)
+    await expect(tv.getByText('Ready to watch')).toBeVisible()
+    await join(guest, invite, 'Bea')
+    await expect(guest.getByText('Ana is picking a word…')).toBeVisible()
+    await join(third, invite, 'Cal')
+    await expect(third.locator('.queued-notice')).toBeVisible()
+    await press(host, 'Show QR code')
+    await press(host, 'Start next game')
+    await expect(tv.locator('.scores b')).toHaveCount(3)
+
+    // Drop just the first TV offer after the original host releases the code.
+    // Unlike a missing-room response, a silent offer expires on the connection deadline.
+    await tv.evaluate(() => {
+      const send = WebSocket.prototype.send
+      WebSocket.prototype.send = function (data) {
+        if (typeof data === 'string' && JSON.parse(data).type === 'OFFER') {
+          WebSocket.prototype.send = send
+          document.documentElement.dataset.dropped = 'yes'
+          return
+        }
+        send.call(this, data)
+      }
+    })
+    await press(host, 'Leave game')
+    await expect(tv.locator('html')).toHaveAttribute('data-dropped', 'yes', { timeout: 10_000 })
+    await expect(guest.locator('.scores li > span')).toHaveText(['Bea', 'Cal'], { timeout: 15_000 })
+    await tv.clock.fastForward(21_000)
+    await expect(tv.locator('.scores li > span')).toHaveText(['Bea', 'Cal'], { timeout: 10_000 })
+    expect(new URL(tv.url()).searchParams.get('tv')).toBe(code)
+    await pick(guest)
+    await draw(guest)
+    await expectInk(tv, true)
+    await expect(tv.locator('.choices, .word, .secret, #guess')).toHaveCount(0)
+  } finally {
+    await Promise.all([guest, third, tv].map(p => p.close()))
+  }
+})
+
 test('QR guests watch until a fresh game, then keep playing through guest and host departures', async ({
   page: host,
   browser,
