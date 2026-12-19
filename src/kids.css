@@ -52,6 +52,13 @@
   background: var(--mint);
   justify-content: flex-end;
 }
+@media (max-width: 380px), (max-height: 305px) {
+  .mode-switch.music-choice {
+    font-size: 1rem;
+    gap: 7px;
+    min-height: 44px;
+  }
+}
 @media (forced-colors: active) {
   .mode-switch input::before {
     background-color: ButtonText;
@@ -118,6 +125,7 @@
   background: var(--yellow);
 }
 .kids-row {
+  container: prompt / inline-size;
   gap: 7px;
 }
 .kids-row .secret {
@@ -172,5 +180,76 @@
 @media (max-width: 350px), (orientation: landscape) and (max-height: 680px) {
   .kids-row .secret .lucide {
     display: none;
+  }
+}
+/* Keep the longer prompts together between the Kids controls and the clock. */
+@container prompt (max-width: 305px) {
+  .drawing:not(.tv-mode) .kids-row .secret {
+    padding-inline: 4px;
+    font-size: .9rem;
+    line-height: 1.18;
+  }
+  .kids-row .clock {
+    min-width: 60px;
+    padding-inline: 4px;
+    font-size: 1.1rem;
+  }
+}
+@media (max-height: 600px) {
+  .choose:has(.choices) {
+    gap: 8px;
+  }
+  .choose .kid-choice,
+  .choose .choices > .btn {
+    min-height: 52px;
+  }
+}
+@media (orientation: landscape) and (min-width: 540px) and (max-height: 690px) {
+  .match.choose:has(.choices) {
+    display: grid;
+    grid-template-columns: 36% minmax(0, 1fr);
+    justify-items: center;
+    gap: 6px 14px;
+    padding: 10px 14px 12px;
+  }
+  .choose .choices {
+    gap: 8px;
+    grid-column: 2;
+    grid-row: 1 / span 4;
+  }
+  .choose .mode-switch {
+    font-size: 1.06rem;
+    min-height: 44px;
+    padding-inline: 8px;
+    gap: 6px;
+  }
+  .choose:has(.choices) .round-tag,
+  .choose:has(.choices) > p {
+    font-size: .9rem;
+    line-height: 1.2;
+  }
+  .choose:has(.choices) .scores {
+    grid-column: 1 / -1;
+    margin-top: 2px;
+  }
+  .choose:has(.choices) .scores li {
+    padding-block: 3px;
+  }
+  .choose:has(.choices) .scores b {
+    width: auto;
+    font-size: 1rem;
+  }
+  .choose .mode-icon,
+  .choose .pick-word .lucide {
+    display: none;
+  }
+  .choose .kid-choice {
+    grid-template-columns: minmax(0, 1fr) 46px 46px;
+    gap: 7px;
+  }
+  .kid-choice .pick-word,
+  .choose .choices > .btn {
+    font-size: 1.12rem;
+    padding: 6px 8px;
   }
 }

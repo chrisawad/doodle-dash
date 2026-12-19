@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
+import { createGame } from '../src/game.ts'
 
 const pages = process.env.PAGES_TEST === '1'
 const root = pages ? process.env.VITE_BASE_PATH || '/doodle-dash/' : '/'
@@ -54,6 +55,33 @@ test('changing Kids mode while choosing keeps the words, cancels speech and hide
   await press(page, 'Show word')
   await expect(page.locator('.secret')).toHaveText(words[1])
   await expect(page.getByRole('timer')).toBeVisible()
+})
+
+test('the longest new prompts and their picture controls fit on a small phone', async ({ page }) => {
+  const game = createGame(['Ava', 'Finn'], 'hard')
+  game.phase = 'choose'
+  game.choices = ['synchronized swimming', 'raining cats and dogs', 'photosynthesis']
+  await page.addInitScript(game => {
+    sessionStorage.setItem('dd-local', JSON.stringify({ game, strokes: [] }))
+  }, game)
+  await page.goto(root)
+  await expect(page.locator('.word-label')).toHaveText(game.choices)
+  await page.evaluate(() => document.fonts.ready)
+  await page.context().setOffline(true)
+  for (const [width, height] of [[320, 568], [568, 320]]) {
+    await page.setViewportSize({ width, height })
+    const choices = page.locator('.kids-choices')
+    await expect(choices).toBeInViewport({ ratio: 1 })
+    expect(await choices.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+    await expect(choices.locator('.see-word, .speak-word')).toHaveCount(6)
+  }
+  await press(page, 'See raining cats and dogs')
+  await page.locator('.word-picture').evaluate((img: HTMLImageElement) => img.decode())
+  await press(page, 'Close')
+  await page.locator('.pick-word').first().click()
+  await press(page, 'Show word')
+  await expect(page.locator('.secret')).toHaveText(game.choices[0])
+  await expect(page.getByRole('button', { name: 'Guessed it!' })).toBeInViewport({ ratio: 1 })
 })
 
 test('only the artist sees the word switch and its setting stays local', async ({ page: host, browser, baseURL }) => {

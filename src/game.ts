@@ -86,8 +86,8 @@ function normalizeGuess(value: string): string {
 }
 
 function shuffledDeck(difficulty: Difficulty, remaining: string[] = []) {
-  // Keep the last one or two unused prompts on top when a large group
-  // exhausts the pack. No prompt can appear twice in the same set of three.
+  // Keep the last one or two unused prompts on top when Just for fun
+  // exhausts a pack. No prompt can appear twice in the same set of three.
   const deck = words[difficulty].filter((word) => !remaining.includes(word))
   for (let i = deck.length - 1; i > 0; i--) {
     const j = Math.floor(Math.random() * (i + 1))

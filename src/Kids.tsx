@@ -2,7 +2,7 @@ import { createContext, memo, useCallback, useContext, useEffect, useRef, useSta
 import { ArrowRight, Image, Volume2, VolumeX } from 'lucide-react'
 import { Modal } from './Panels.tsx'
 import { act } from './session.ts'
-import { soundOn } from './sound.ts'
+import { soundOn, speechActive } from './sound.ts'
 import { words } from './words.ts'
 import { pictureFor } from './pictures/index.ts'
 
@@ -90,6 +90,7 @@ export function useWordHelp(enabled: boolean) {
   const stop = useCallback(() => {
     if (!current.current) return
     current.current = null
+    speechActive(false)
     setSpeaking('')
     window.speechSynthesis.cancel()
   }, [])
@@ -130,16 +131,19 @@ export function useWordHelp(enabled: boolean) {
       line.lang = voice?.lang || 'en-US'
       line.rate = 0.85
       current.current = line
+      speechActive(true)
       setSpeaking(word)
       line.onend = line.onerror = (event: Event) => {
         if (current.current !== line) return
         current.current = null
+        speechActive(false)
         setSpeaking('')
         if (event.type === 'error') setProblem(unavailable)
       }
       synth.speak(line)
     } catch {
       current.current = null
+      speechActive(false)
       setSpeaking('')
       setProblem(unavailable)
     }

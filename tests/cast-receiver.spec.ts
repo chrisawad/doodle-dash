@@ -3,9 +3,11 @@ import { createCanvas, loadImage } from '@napi-rs/canvas'
 import { QRCodeSVG } from 'qrcode.react'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { build } from 'vite'
-import { applyAction, createFunGame, createGame } from '../src/game.ts'
+import { readFile } from 'node:fs/promises'
+import { build, transformWithEsbuild } from 'vite'
+import { applyAction, createFunGame, createGame, publicGame } from '../src/game.ts'
 import type { Request } from '../src/protocol.ts'
+import { musicState, observeMusic } from './music.ts'
 
 type Display = Extract<Request, { type: 'publish' | 'ink' }> & { qr?: string }
 type Sender = Window & { DoodleCast: typeof import('../src/cast.ts') }
@@ -28,6 +30,12 @@ async function openReceiver(tv: Page) {
     await tv.route(origin + file, (route) => route.fulfill({ path: 'public/' + file }))
   }
   await tv.route('**/receiver.js*', (route) => route.fulfill({ path: 'public/receiver.js' }))
+  await tv.route('**/receiver-music.js*', async route => {
+    const module = await transformWithEsbuild(await readFile('src/music.ts', 'utf8'), 'src/music.ts', {
+      format: 'esm', target: 'es2018', minify: true,
+    })
+    await route.fulfill({ contentType: 'application/javascript', body: module.code })
+  })
   // The TV may keep receiving messages even when its animation frames stall.
   await tv.addInitScript(() => {
     window.requestAnimationFrame = () => 1
@@ -114,6 +122,46 @@ test('the TV accepts a win at 700 ms, drops a later cue and respects mute and di
   }, ns)
   const win = [523, 659, 784, 880, 784, 1047]
   expect(result).toEqual({ delayed: win, boundary: win, stale: [], muted: [], disconnected: [] })
+})
+
+test('the receiver loops music across TV updates and stops on mute, game end and disconnect', async ({ page }) => {
+  await observeMusic(page)
+  await openReceiver(page)
+  await page.mouse.click(2, 2)
+  const game = createGame(['Ava', 'June'], 'easy', 1)
+  const send = (data: object, sender = 'phone') => page.evaluate(({ ns, data, sender }) => {
+    ;(window as unknown as Receiver).deliver(ns, data, sender)
+  }, { ns, data, sender })
+  const active = async () => (await musicState(page)).map(track => track.active)
+  const publish = (music?: boolean) => send({
+    type: 'publish', music, game: publicGame(game, 'tv'), strokes: [], now: Date.now(),
+  })
+  await send({ type: 'publish', music: true, game: null, strokes: [] })
+  await publish()
+  await send({ type: 'music', enabled: true }, 'another-phone')
+  expect(await active()).toEqual([])
+  await publish(true)
+  await expect.poll(active).toEqual([true])
+  await send({ type: 'music', enabled: false }, 'another-phone')
+  for (const action of ['ready', 'pick', 'solved', 'next'] as const) {
+    expect(applyAction(game, action === 'pick' ? { type: action, index: 0 } : { type: action })).toBe(true)
+    await publish(true)
+  }
+  expect(await active()).toEqual([true])
+  await send({ type: 'music', enabled: false })
+  await expect.poll(active).toEqual([false])
+  await send({ type: 'music', enabled: true })
+  await expect.poll(active).toEqual([false, true])
+  await send({ type: 'sound', notes: [], duration: 0 })
+  await expect.poll(active).toEqual([false, false])
+  await publish(true)
+  await expect.poll(active).toEqual([false, false, true])
+  await send({ type: 'publish', music: true, game: null, strokes: [] })
+  await expect.poll(active).toEqual([false, false, false])
+  await publish(true)
+  await expect.poll(active).toEqual([false, false, false, true])
+  await page.evaluate(() => (window as unknown as Receiver).disconnect('phone'))
+  await expect.poll(active).toEqual([false, false, false, false])
 })
 
 test('registered Cast receiver works from static files without a room or video service', async ({ page }) => {

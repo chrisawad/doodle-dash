@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
-import { Cast, Check, Download, ExternalLink, PencilLine, RotateCcw, X, Tv, ArrowRight } from 'lucide-react'
+import { Cast, Check, Download, ExternalLink, Music, PencilLine, RotateCcw, X, Tv, ArrowRight } from 'lucide-react'
 import { castActive, castScreen, customReceiver, loadCast, onCast, stopCast } from './cast.ts'
 import { castRestart, changeReplaySpeed, connect, stopMirror, useSession } from './session.ts'
 import { REPLAY_SPEEDS } from './replay.ts'
+import { changeMusic, musicOn } from './sound.ts'
 import { CopyLink } from './Setup.tsx'
 
 export function Modal({ title, close, children }: { title: string; close: () => void; children: ReactNode }) {
@@ -41,9 +42,25 @@ export function SettingsPanel({ side, change, close }: {
   close: () => void
 }) {
   const { replaySpeed } = useSession()
+  const [music, setMusic] = useState(musicOn)
   return (
     <Modal title="Settings" close={close}>
       <div className="settings-grid">
+        <label className="mode-switch music-choice" htmlFor="music">
+          <Music aria-hidden="true" />
+          <span>Background music</span>
+          <input
+            type="checkbox"
+            {...{ switch: '' }}
+            role="switch"
+            id="music"
+            checked={music}
+            onChange={event => {
+              changeMusic(event.target.checked)
+              setMusic(event.target.checked)
+            }}
+          />
+        </label>
         <fieldset className="side-choice">
           <legend>Drawing pane in landscape</legend>
           <div className="options">

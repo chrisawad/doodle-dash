@@ -6,7 +6,7 @@ import type { Request, Stroke } from './protocol.ts'
 const appId = import.meta.env.VITE_CAST_APP_ID?.trim()
 export const customReceiver = Boolean(appId)
 const namespace = 'urn:x-cast:com.doodledash.display'
-type DisplayMessage = Extract<Request, { type: 'publish' | 'ink' }> & { qr?: string }
+type DisplayMessage = Extract<Request, { type: 'publish' | 'ink' }> & { qr?: string; music?: boolean }
 type Reply = (namespace: string, data: string | { type?: string; requestId?: number }) => void
 type CastSession = {
   getSessionId(): string
@@ -103,6 +103,11 @@ export async function sendCastSound(notes: number[], duration: number) {
   }
 }
 
+// Keep preferences ordered with snapshots. The receiver runs its own loop.
+export function sendCastMusic(enabled: boolean) {
+  if (display) enqueue(display, { type: 'music', enabled })
+}
+
 export function sendDisplay(message: DisplayMessage, strokes?: Stroke[]): void {
   const session = display
   if (!session) return
@@ -130,7 +135,7 @@ export function sendDisplay(message: DisplayMessage, strokes?: Stroke[]): void {
 // JSON escaping. Send large snapshots in order before later incremental ink.
 function enqueue(
   session: CastSession,
-  message: DisplayMessage | { type: 'board'; strokes: Stroke[] },
+  message: DisplayMessage | { type: 'board'; strokes: Stroke[] } | { type: 'music'; enabled: boolean },
   revision?: number,
 ) {
   const stream = queue

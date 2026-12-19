@@ -17,6 +17,7 @@ import {
   type Game,
 } from '../src/game.ts'
 import { words } from '../src/words.ts'
+import { pictureFor } from '../src/pictures/index.ts'
 
 const start = 1_700_000_000_000
 
@@ -161,7 +162,34 @@ test('Just for fun expires at the deadline even when a player taps solve or reve
   }
 })
 
+test('each difficulty has 448 prompts and no two guesses differ only by spacing or punctuation', () => {
+  for (const pack of Object.values(words)) assert.equal(pack.length, 448)
+  const answers = Object.values(words).flat().map(word =>
+    word.toLowerCase().replace(/^(?:a|an|the) /, '').replace(/[^a-z0-9]/g, ''),
+  )
+  assert.ok(answers.every(answer => answer.length > 0))
+  assert.equal(new Set(answers).size, 1_344)
+  const pictures = Object.values(words).flat().map(pictureFor)
+  assert.ok(pictures.every(Boolean))
+  assert.equal(new Set(pictures).size, answers.length)
+})
+
 for (const difficulty of ['easy', 'medium', 'hard'] as const) {
+  test(difficulty + ' never repeats even unpicked words in the longest eight-player game', () => {
+    const names = Array.from({ length: MAX_PLAYERS }, (_, i) => 'Player ' + i)
+    const game = createGame(names, difficulty, 10)
+    const offered = new Set<string>()
+    for (let turn = 0; turn < MAX_PLAYERS * 10; turn++) {
+      assert.ok(applyAction(game, { type: 'ready' }, start))
+      for (const option of game.choices) offered.add(option)
+      assert.ok(applyAction(game, { type: 'pick', index: turn % 3 }, start))
+      assert.ok(applyAction(game, { type: 'solved' }, start, turn % MAX_PLAYERS))
+      assert.ok(applyAction(game, { type: 'next' }, start))
+    }
+    assert.equal(offered.size, 240)
+    assert.equal(game.phase, 'finished')
+  })
+
   test(difficulty + ' offers three fresh prompts for both players every round', () => {
     const game = createGame(['Jo', 'Kai'], difficulty, 10)
     const seen = new Set<string>()

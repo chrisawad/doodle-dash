@@ -1,4 +1,7 @@
-// Each pack covers 20 turns of three choices without recycling even the unpicked words.
+import { moreEasy, moreMedium, moreHard } from './extraWords.ts'
+
+// Each pack covers all 80 turns of an eight-player, ten-round match without
+// recycling even the unpicked choices. Saved decks keep their original order.
 export const words = {
   easy: [
     'cat',
@@ -113,6 +116,7 @@ export const words = {
     'camera',
     'phone',
     'guitar',
+    ...Object.keys(moreEasy),
   ],
   medium: [
     'chameleon',
@@ -227,6 +231,7 @@ export const words = {
     'puppet',
     'fireworks',
     'fishing rod',
+    ...Object.keys(moreMedium),
   ],
   hard: [
     'gravity',
@@ -341,5 +346,6 @@ export const words = {
     'desert island',
     'pirate ship',
     'buried treasure',
+    ...Object.keys(moreHard),
   ],
 }

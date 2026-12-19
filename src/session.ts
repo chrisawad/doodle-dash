@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from 'react'
 import { castActive, castSessionId, customReceiver, detachCast, onCast, resumeCast, sendDisplay, stopCast } from './cast.ts'
-import { routeGameAudio } from './sound.ts'
+import { musicOn, routeGameAudio, setMusicScene, soundOn } from './sound.ts'
 import type { SetupDraft } from './Setup.tsx'
 import { addInk } from './Board.tsx'
 import { hasReplay, replaySpeed, type ReplaySpeed } from './replay.ts'
@@ -83,6 +83,10 @@ export function useSession() {
 
 function set(update: Partial<Session>) {
   current = { ...current, ...update }
+  if ('game' in update || 'seat' in update) {
+    const { game, seat, isPublic } = current
+    setMusicScene(!!game && game.phase !== 'finished' && seat !== 'tv', !isPublic && typeof seat === 'number' && seat > 0)
+  }
   for (const cb of listeners) cb()
 }
 
@@ -149,7 +153,7 @@ class Connection {
     if (this.shared && message.type === 'ink') sendDisplay(message, current.strokes)
     if (this.shared && message.type === 'publish') {
       const qr = castInvite && castInvite.code === message.invite ? castInvite.png : undefined
-      sendDisplay({ ...message, qr })
+      sendDisplay({ ...message, qr, music: soundOn() && musicOn() })
     }
     if (this.peer) return this.peer.send(message)
     if (this.socket?.readyState === WebSocket.OPEN) this.socket.send(JSON.stringify(message))
@@ -422,6 +426,8 @@ export function clearError() {
   set({ error: '', relayStatus: undefined })
 }
 export function leave() {
+  // Detaching Cast can immediately route sound back to the phone.
+  setMusicScene(false, false)
   stopCast()
   room.reset()
   stopMirror()

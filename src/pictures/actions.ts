@@ -215,7 +215,10 @@ export const actions: Record<string, string> = {
       path('M48 24L75 46L65 44L61 50L56 44L48 48Z', '#e3decb', ink, 3) +
       path('M49 57L43 65L52 68L48 78', 'none', ink, 5)) +
     path('M5 78Q14 87 23 78T41 78T59 78T77 78T95 78V94H5Z', ice, 'none') + waves,
-  'desert island': emoji('🏝️'),
+  'desert island':
+    circle(77, 20, 13, gold) + path('M6 78Q43 44 93 78Q55 92 6 78Z', sand) +
+    emoji('🌴', 31, 41, 58) + line(70, 70, 70, 41, wood) +
+    path('M70 41L92 49L70 56Z', red) + waves,
   'pirate ship':
     line(50, 7, 50, 56) + path('M52 7L76 12L52 18Z', red, red, 2) +
     path('M24 21H76Q85 36 76 50H24Q34 36 24 21Z', ink) + emoji('💀', 51, 35, 25) + waveBoat + waves,

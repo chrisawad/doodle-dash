@@ -109,7 +109,10 @@ export const medium: Record<string, string> = {
     path('M17 82Q19 33 83 10Q85 53 32 91Z', gold) +
     path('M26 83L76 18', 'none', red, 7) + path('M34 67L57 55L37 78Z', water, ink, 3) + waves,
   skateboard: emoji('🛹'),
-  snowboard: emoji('🏂'),
+  snowboard:
+    '<g transform="rotate(37 50 50)">' + rect(33, 1, 34, 98, water, 17, ink) +
+    path('M35 62L65 46V55L35 71Z', gold, 'none') +
+    rect(38, 24, 24, 13, white, 5, ink) + rect(38, 67, 24, 13, white, 5, ink) + '</g>',
   'basketball hoop':
     box(18, 9, 70, 48, ice) + rect(39, 27, 31, 23, white, 0, red, 4) +
     path('M31 51L42 87H68L79 51ZM33 56L66 84M75 56L44 84M45 52L70 71M65 52L39 71', 'none', ink, 3) +
@@ -218,7 +221,10 @@ export const medium: Record<string, string> = {
   spaghetti: emoji('🍝'),
   headphones: emoji('🎧'),
   laptop: emoji('💻'),
-  'video game': emoji('🎮'),
+  'video game':
+    rect(5, 7, 90, 57, ink, 8) + rect(12, 14, 76, 42, ice, 4) +
+    path('M12 52H36V43H63V34H88V56H12Z', leaf, 'none') +
+    emoji('🏃', 31, 39, 24) + emoji('⭐', 72, 24, 18) + emoji('🎮', 50, 75, 44),
   microphone: emoji('🎤'),
   piano:
     box(9, 20, 82, 48, '#4e446d') + box(5, 45, 90, 23, white) +

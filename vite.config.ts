@@ -2,7 +2,7 @@ import react from '@vitejs/plugin-react'
 import { createHash } from 'node:crypto'
 import { copyFile, readFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
-import { defineConfig, type Plugin } from 'vite'
+import { defineConfig, transformWithEsbuild, type Plugin } from 'vite'
 import { VitePWA } from 'vite-plugin-pwa'
 
 const base = process.env.VITE_BASE_PATH || '/'
@@ -20,7 +20,13 @@ const gameDocument: Plugin = {
   },
   generateBundle: {
     order: 'post',
-    handler(_, bundle) {
+    async handler(_, bundle) {
+      // The phone includes the score inline for offline play. The standalone
+      // Cast receiver loads just the same dependency-free module on demand.
+      const music = await transformWithEsbuild(await readFile('src/music.ts', 'utf8'), 'src/music.ts', {
+        format: 'esm', target: 'es2018', minify: true,
+      })
+      this.emitFile({ type: 'asset', fileName: 'receiver-music.js', source: music.code })
       const page = bundle['index.html']
       const entry = Object.values(bundle).find((file) => file.type === 'chunk' && file.isEntry)
       const css = Object.values(bundle).find((file) => file.fileName.endsWith('.css'))
@@ -71,6 +77,15 @@ export default defineConfig({
   plugins: [
     react(),
     gameDocument,
+    {
+      name: 'doodle-dash-receiver-dev',
+      configureServer(server) {
+        server.middlewares.use((request, _, next) => {
+          if (request.url?.split('?')[0] === base + 'receiver-music.js') request.url = base + 'src/music.ts'
+          next()
+        })
+      },
+    },
     VitePWA({
       injectRegister: false,
       strategies: 'injectManifest',

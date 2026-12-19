@@ -228,7 +228,7 @@
   }
   image.onerror = () => showInvite()
 
-  function publish({ game, strokes: snapshot, now, invite, qr }) {
+  function publish({ game, strokes: snapshot, now, invite, qr, music }) {
     if (!validBoard(snapshot)) return
     const fun = game && game.fun === true
     if (game) {
@@ -244,6 +244,8 @@
     }
     showInvite(fun ? undefined : invite, qr, !game)
     const phase = game && game.phase
+    musicInGame = ['handoff', 'choose', 'drawing', 'result'].includes(phase)
+    setMusic(music === true)
     const result = phase === 'result'
     const finished = phase === 'finished'
     // Only the correct guesser and the artist earned points this turn.
@@ -357,12 +359,47 @@
     }
   }
 
-  // Only short game tones cross the Cast channel. Speech stays on the phone.
+  // The receiver mixes its own score. Only an on/off flag travels with the
+  // board. Kids speech and word choices always stay on the phone.
   const audioResumeLimitMs = 700
   let audio = null
   let cue = 0
   let scheduledNotes = 0
   const playing = new Set()
+  let musicInGame = false
+  let musicEnabled = false
+  let musicLoop
+  let loadingMusic
+  function audioOutput() {
+    if (!audio || audio.state === 'closed') {
+      audio = new AudioContext()
+      audio.onstatechange = () => {
+        if (audio.state !== 'running') silence()
+      }
+    }
+    return audio
+  }
+  function setMusic(enabled) {
+    musicEnabled = musicInGame && enabled
+    if (!musicEnabled || !window.AudioContext) {
+      if (musicLoop) musicLoop.setOutput(undefined, !musicInGame)
+      return
+    }
+    if ((musicLoop && musicLoop.playing) || loadingMusic) return
+    try {
+      const output = audioOutput()
+      if (output.state === 'suspended') unlockAudio()
+      if (musicLoop) return musicLoop.setOutput(output)
+      loadingMusic = import('./receiver-music.js?v=1').then(({ MusicLoop }) => {
+        musicLoop = new MusicLoop()
+        if (musicEnabled) musicLoop.setOutput(output)
+      }).catch(() => {
+        // A failed music download must not interrupt drawing or game cues.
+      }).finally(() => { loadingMusic = undefined })
+    } catch {
+      // A display without audio can still show the board.
+    }
+  }
   // On touch displays that require a local gesture, a tap can unlock later cues.
   function unlockAudio() {
     if (audio && audio.state === 'suspended') audio.resume().catch(() => {})
@@ -385,24 +422,23 @@
 
   async function sound({ notes, duration }) {
     if (!Array.isArray(notes) || notes.length > 6) return
-    if (!notes.length) return silence()
+    if (!notes.length) {
+      setMusic(false)
+      return silence()
+    }
     if (!Number.isFinite(duration) || duration < 0.05 || duration > 0.14 ||
       !notes.every((hz) => Number.isFinite(hz) && hz >= 100 && hz <= 2000) ||
       playing.size + notes.length > 12 || !window.AudioContext) return
     const ticket = ++cue
     const received = performance.now()
     try {
-      if (!audio || audio.state === 'closed') {
-        audio = new AudioContext()
-        audio.onstatechange = () => {
-          if (audio.state !== 'running') silence()
-        }
-      }
+      audioOutput()
       // A receiver can defer resume until a gesture. Never replay queued
       // countdown ticks or a muted game's celebration when it wakes up.
       if (audio.state === 'suspended') await audio.resume()
       if (ticket !== cue || audio.state !== 'running' || performance.now() - received > audioResumeLimitMs) return
       const now = audio.currentTime
+      if (musicLoop) musicLoop.duck(notes.length * duration)
       notes.forEach((hz, i) => {
         const start = now + i * duration
         const tone = audio.createOscillator()
@@ -479,6 +515,7 @@
     }
     if (data && data.type === 'publish') publish(data)
     else if (data && data.type === 'sound' && sender && senderId === sender) void sound(data)
+    else if (data && data.type === 'music' && sender && typeof data.enabled === 'boolean') setMusic(data.enabled)
     else if (data && data.type === 'ink') applyInk(data.ink)
     else if (data && data.type === 'board' && drawing && validBoard(data.strokes)) replaceBoard(data.strokes)
   })

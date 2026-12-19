@@ -1,6 +1,7 @@
 import { test, expect, type Page } from '@playwright/test'
 import { words as decks } from '../src/words.ts'
 import { pictureFor } from '../src/pictures/index.ts'
+import { musicState, observeMusic, renderJoin } from './music.ts'
 
 const pages = process.env.PAGES_TEST === '1'
 const root = pages ? process.env.VITE_BASE_PATH || '/doodle-dash/' : '/'
@@ -289,21 +290,25 @@ test('Kids mode preserves hard difficulty and works on a small phone without spe
   await expect(page.getByText('Sam guessed it!')).toBeVisible()
 })
 
-test('every original prompt has a decodable offline illustration', async ({ page }) => {
-  const words = Object.values(decks).flat()
-  expect(pictureFor('__proto__')).toBe('')
-  expect(pictureFor('not a prompt')).toBe('')
-  const urls = words.map(pictureFor)
-  expect(urls.every((url) => url.startsWith('data:image/svg+xml'))).toBe(true)
-  await page.context().setOffline(true)
-  await page.evaluate(async (sources) => {
-    for (const src of sources) {
-      const img = new Image()
-      img.src = src
-      await img.decode()
-    }
-  }, urls)
-})
+for (const [difficulty, pack] of Object.entries(decks)) {
+  test('every ' + difficulty + ' prompt has a decodable offline illustration', async ({ page }) => {
+    test.setTimeout(60_000)
+    expect(pictureFor('__proto__')).toBe('')
+    expect(pictureFor('not a prompt')).toBe('')
+    const urls = pack.map(pictureFor)
+    expect(urls.every((url) => url.startsWith('data:image/svg+xml'))).toBe(true)
+    await page.context().setOffline(true)
+    await page.evaluate(async (sources) => {
+      for (let i = 0; i < sources.length; i += 16) {
+        await Promise.all(sources.slice(i, i + 16).map(async src => {
+          const img = new Image()
+          img.src = src
+          await img.decode()
+        }))
+      }
+    }, urls)
+  })
+}
 
 test('pass and play keeps choices private, accepts spoken answers, hands off and times out', async ({
   page,
@@ -410,6 +415,78 @@ test('Just for fun shares ink with the TV, keeps prompts private and makes the t
   await page.clock.fastForward(151_000)
   await expect(page.getByText('Time’s up!')).toBeVisible()
   await expect(page.locator('.scores')).toHaveCount(0)
+})
+
+test('one seamless offline music loop spans both turns, fades at the end and starts fresh on replay', async ({ page }) => {
+  await observeMusic(page)
+  await page.goto(root)
+  await page.getByPlaceholder('Player 1').fill('June')
+  await page.getByPlaceholder('Player 2').fill('Kai')
+  await oneRound(page)
+  await page.context().setOffline(true)
+  expect(await musicState(page)).toEqual([])
+  await press(page, 'Start game')
+  const first = { active: true, duration: 76.8, offset: 0 }
+  await expect.poll(() => musicState(page)).toEqual([first])
+  const seam = await renderJoin(page)
+  expect(seam.before).toBeGreaterThan(.0005)
+  expect(seam.after).toBeGreaterThan(.0005)
+  expect(seam.jump).toBeLessThan(.001)
+  for (const next of ['Next turn', 'Final scores']) {
+    await pick(page)
+    await press(page, 'Guessed it!')
+    expect(await musicState(page)).toEqual([first])
+    await press(page, next)
+  }
+  const stopped = { ...first, active: false }
+  await expect.poll(() => musicState(page)).toEqual([stopped])
+  await press(page, 'Play again')
+  await expect.poll(() => musicState(page)).toEqual([stopped, first])
+  await press(page, 'Leave game')
+  await page.getByRole('dialog').getByText('Leave game', { exact: true }).click()
+  await expect.poll(() => musicState(page)).toEqual([stopped, stopped])
+})
+
+test('music remembers an opt-out, resumes after backgrounding and respects master mute', async ({ page }) => {
+  await observeMusic(page)
+  await page.goto(root)
+  const music = page.getByRole('switch', { name: 'Background music' })
+  await press(page, 'Settings')
+  await expect(music).toBeChecked()
+  await music.uncheck()
+  await page.reload()
+  await press(page, 'Settings')
+  await expect(music).not.toBeChecked()
+  await press(page, 'Close')
+  await page.getByPlaceholder('Player 1').fill('June')
+  await page.getByPlaceholder('Player 2').fill('Kai')
+  await press(page, 'Start game')
+  await pick(page)
+  expect(await musicState(page)).toEqual([])
+  await press(page, 'Settings')
+  await music.check()
+  await press(page, 'Close')
+  const active = async () => (await musicState(page)).map(track => track.active)
+  await expect.poll(active).toEqual([true])
+  const visibility = (hidden: boolean) => page.evaluate(value => {
+    Object.defineProperty(document, 'hidden', { value, configurable: true })
+    document.dispatchEvent(new Event('visibilitychange'))
+  }, hidden)
+  await visibility(true)
+  await expect.poll(active).toEqual([false])
+  await visibility(false)
+  await expect.poll(active).toEqual([false, true])
+  expect((await musicState(page))[1].offset).toBeGreaterThan(0)
+  await press(page, 'Mute sound')
+  await expect.poll(active).toEqual([false, false])
+  await press(page, 'Turn sound on')
+  await expect.poll(active).toEqual([false, false, true])
+  await press(page, 'Settings')
+  await expect(music).toBeChecked()
+  await music.uncheck()
+  await expect.poll(active).toEqual([false, false, false])
+  await press(page, 'Close')
+  await expect(page.getByRole('button', { name: 'Mute sound' })).toBeVisible()
 })
 
 test('replay speed defaults to 8× and stays saved on this device', async ({ page }) => {
@@ -609,6 +686,7 @@ type CastProbe = Window & {
     blockNext: boolean
     blocked: boolean
     notes: number[][]
+    music?: boolean
     replies: number
     restored: boolean
     ink: number
@@ -648,6 +726,8 @@ async function mockCastSession(page: Page) {
               }
             }
             if (data.type === 'sound' && data.notes.length) tv.notes.push(data.notes)
+            if (data.type === 'publish') tv.music = data.music
+            if (data.type === 'music') tv.music = data.enabled
             if (data.type === 'ink') tv.ink++
             if (data.type === 'publish' && data.game?.phase === 'drawing') {
               if (tv.blockNext) {
@@ -831,6 +911,7 @@ test('a guest casting moves both phones’ game sounds to TV and recovers the bo
     await prepare(guest)
     for (const phone of phones) {
       await mockSpeech(phone)
+      await observeMusic(phone)
       await phone.addInitScript(() => {
         const tones: number[] = []
         Object.assign(window, { tones })
@@ -851,6 +932,9 @@ test('a guest casting moves both phones’ game sounds to TV and recovers the bo
     await expect(guest.locator('#kids')).toBeChecked()
     await press(guest, 'Join game')
     await expect(guest.getByText('Ana is picking a word…')).toBeVisible()
+    const hostMusic = async () => (await musicState(host)).some(track => track.active)
+    await expect.poll(hostMusic).toBe(true)
+    expect(await musicState(guest)).toEqual([])
     await press(guest, 'Cast to TV')
     const dialog = guest.getByRole('dialog', { name: 'Cast to TV' })
     await expect(dialog).toBeVisible()
@@ -858,6 +942,16 @@ test('a guest casting moves both phones’ game sounds to TV and recovers the bo
     await press(guest, 'Choose Chromecast')
     await expect(dialog).toBeHidden()
 
+    await expect.poll(hostMusic).toBe(false)
+    await expect.poll(async () => (await cast()).music).toBe(true)
+    await press(guest, 'Settings')
+    const music = guest.getByRole('switch', { name: 'Background music' })
+    await music.uncheck()
+    await expect.poll(async () => (await cast()).music).toBe(false)
+    await music.check()
+    await expect.poll(async () => (await cast()).music).toBe(true)
+    await press(guest, 'Close')
+    expect(await musicState(guest)).toEqual([])
     await pick(host)
     await press(host, 'Guessed it!')
     const firstTurn = [[440, 660], [523, 660, 784, 1047]]
@@ -904,6 +998,7 @@ test('a guest casting moves both phones’ game sounds to TV and recovers the bo
     await expect(guest.getByRole('button', { name: 'Choose Chromecast' })).toBeVisible()
     expect((await cast()).stops).toBe(1)
     await press(guest, 'Close')
+    await expect.poll(hostMusic).toBe(true)
     await press(guest, 'Guessed it!')
     for (const phone of phones) await expect.poll(() => notes(phone)).toEqual([523, 660, 784, 1047])
     expect(await packets()).toEqual(castNotes)
