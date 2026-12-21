@@ -1,4 +1,7 @@
 import { moreEasy, moreMedium, moreHard } from './extraWords.ts'
+import { easyPrompts } from './wordPacks/easy.ts'
+import { mediumPrompts } from './wordPacks/medium.ts'
+import { hardPrompts } from './wordPacks/hard.ts'
 
 // Each pack covers all 80 turns of an eight-player, ten-round match without
 // recycling even the unpicked choices. Saved decks keep their original order.
@@ -117,6 +120,7 @@ export const words = {
     'phone',
     'guitar',
     ...Object.keys(moreEasy),
+    ...Object.keys(easyPrompts),
   ],
   medium: [
     'chameleon',
@@ -232,6 +236,7 @@ export const words = {
     'fireworks',
     'fishing rod',
     ...Object.keys(moreMedium),
+    ...Object.keys(mediumPrompts),
   ],
   hard: [
     'gravity',
@@ -347,5 +352,6 @@ export const words = {
     'pirate ship',
     'buried treasure',
     ...Object.keys(moreHard),
+    ...Object.keys(hardPrompts),
   ],
 }

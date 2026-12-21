@@ -162,19 +162,37 @@ test('Just for fun expires at the deadline even when a player taps solve or reve
   }
 })
 
-test('each difficulty has 448 prompts and no two guesses differ only by spacing or punctuation', () => {
-  for (const pack of Object.values(words)) assert.equal(pack.length, 448)
+test('each difficulty has 1,792 prompts and no two guesses differ only by spacing or punctuation', () => {
+  for (const pack of Object.values(words)) assert.equal(pack.length, 1_792)
   const answers = Object.values(words).flat().map(word =>
     word.toLowerCase().replace(/^(?:a|an|the) /, '').replace(/[^a-z0-9]/g, ''),
   )
   assert.ok(answers.every(answer => answer.length > 0))
-  assert.equal(new Set(answers).size, 1_344)
+  assert.equal(new Set(answers).size, 5_376)
   const pictures = Object.values(words).flat().map(pictureFor)
   assert.ok(pictures.every(Boolean))
   assert.equal(new Set(pictures).size, answers.length)
 })
 
 for (const difficulty of ['easy', 'medium', 'hard'] as const) {
+  test(difficulty + ' offers every prompt before recycling a partial hand in Just for fun', () => {
+    const game = createFunGame(difficulty)
+    const pack = words[difficulty]
+    const offered = new Set<string>()
+    const hands = Math.ceil(pack.length / 3)
+    for (let turn = 0; turn < hands; turn++) {
+      assert.ok(applyAction(game, { type: 'ready' }, start))
+      assert.equal(new Set(game.choices).size, 3)
+      // The last hand combines the final unused prompt with two from a new shuffle.
+      for (const choice of game.choices) offered.add(choice)
+      assert.equal(offered.size, Math.min(3 * (turn + 1), pack.length))
+      assert.ok(applyAction(game, { type: 'pick', index: 0 }, start))
+      assert.ok(applyAction(game, { type: 'reveal' }, start))
+      assert.ok(applyAction(game, { type: 'next' }, start))
+    }
+    assert.deepEqual(offered, new Set(pack))
+  })
+
   test(difficulty + ' never repeats even unpicked words in the longest eight-player game', () => {
     const names = Array.from({ length: MAX_PLAYERS }, (_, i) => 'Player ' + i)
     const game = createGame(names, difficulty, 10)

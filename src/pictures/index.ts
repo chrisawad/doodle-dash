@@ -3,19 +3,55 @@ import { medium } from './medium.ts'
 import { ideas } from './ideas.ts'
 import { actions } from './actions.ts'
 import { moreEasy, moreMedium, moreHard, type Clue } from '../extraWords.ts'
+import { easyPrompts } from '../wordPacks/easy.ts'
+import { mediumPrompts } from '../wordPacks/medium.ts'
+import { hardPrompts } from '../wordPacks/hard.ts'
 import { basics } from './basics.ts'
 import { outdoors } from './outdoors.ts'
 import { places } from './places.ts'
 import { things } from './things.ts'
 import { science } from './science.ts'
 import { moments } from './moments.ts'
+import { people } from './people.ts'
+import { creatures } from './creatures.ts'
+import { shore } from './shore.ts'
+import { pantry } from './pantry.ts'
+import { patterns } from './patterns.ts'
+import { closet } from './closet.ts'
+import { home } from './home.ts'
+import { play } from './play.ts'
+import { nature } from './nature.ts'
+import { equipment } from './equipment.ts'
+import { kitchen } from './kitchen.ts'
+import { gestures } from './gestures.ts'
+import { costumes } from './costumes.ts'
+import { wildlife } from './wildlife.ts'
+import { country } from './country.ts'
+import { travel } from './travel.ts'
+import { athletics } from './athletics.ts'
+import { school } from './school.ts'
+import { showtime } from './showtime.ts'
+import { cookery } from './cookery.ts'
+import { gadgets } from './gadgets.ts'
+import { furnishings } from './furnishings.ts'
+import { curiosities } from './curiosities.ts'
+import { concepts } from './concepts.ts'
 import { emoji, circle } from './shapes.ts'
 import { draw, place, white } from './tiles.ts'
 
 // Never interpolate incoming room data into SVG markup.
 const pictures = new Map(Object.entries({ ...easy, ...medium, ...ideas, ...actions }))
-const clues = new Map(Object.entries({ ...moreEasy, ...moreMedium, ...moreHard }))
-const drawings = new Map(Object.entries({ ...basics, ...outdoors, ...places, ...things, ...science, ...moments }))
+const clues = new Map<string, Clue>(Object.entries({
+  ...moreEasy, ...moreMedium, ...moreHard,
+  ...easyPrompts, ...mediumPrompts, ...hardPrompts,
+}))
+const drawings = new Map<string, () => string>(Object.entries({
+  ...basics, ...outdoors, ...places, ...things, ...science, ...moments,
+  ...people, ...creatures, ...shore, ...pantry, ...patterns, ...closet,
+  ...home, ...play, ...nature, ...equipment, ...kitchen, ...gestures,
+  ...costumes, ...wildlife, ...country, ...travel, ...athletics, ...school,
+  ...showtime, ...cookery, ...gadgets, ...furnishings, ...curiosities, ...concepts,
+}))
 
 // Compose only the picture that was requested. A named part can also use an
 // existing illustration, for example the basketball hoop in "slam dunk".
