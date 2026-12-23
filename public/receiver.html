@@ -32,7 +32,8 @@
         align-items: center;
         width: min(94vw, 166vh);
         width: min(94dvw, 166dvh);
-        margin-block: 2vmin;
+        /* Reserve room for an eight-player result with a multi-line answer. */
+        margin-block: 1vmin;
       }
       section, .card {
         border: .5vmin solid var(--ink);
@@ -232,6 +233,10 @@
       @media (any-pointer: coarse) { #zoom-hint { display: block } }
       #invite.waiting { flex-direction: column; padding: 2vmin }
       #invite.waiting img { width: 96% }
+      @media (max-aspect-ratio: 4/3) {
+        aside { gap: 1vmin }
+        #answer:not(:empty) { line-height: 1.05; margin-block: .4vmin }
+      }
       @media (max-aspect-ratio: 6/5) {
         main { grid-template-columns: minmax(0, 1fr); width: min(92vw, 61vh) }
         #invite.waiting img { width: 30vmin }

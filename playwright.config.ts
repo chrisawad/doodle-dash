@@ -5,6 +5,8 @@ const base = process.env.VITE_BASE_PATH || '/doodle-dash/'
 const url = pages ? 'http://127.0.0.1:4181' + base : 'http://127.0.0.1:3000/'
 export default defineConfig({
   testDir: './tests',
+  // Give the nine-screen native WebRTC test the CI runner to itself.
+  workers: pages && process.env.CI ? 1 : undefined,
   testMatch: '**/*.spec.ts',
   use: {
     baseURL: url,

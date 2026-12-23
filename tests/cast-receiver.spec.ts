@@ -490,6 +490,8 @@ test('registered Cast receiver works from static files without a room or video s
   group.turn = 13
   group.scores = [0, 50, 110, 240, 150, 102, 0, 450]
   applyAction(group, { type: 'ready' })
+  // Exercise a multi-line answer with all eight scores and the join code on screen.
+  group.choices[0] = 'synchronized swimming'
   await deliver({ ...waiting, game: group })
   await expect(tv.getByText('Finn is picking a word…')).toBeVisible()
   await expect(tv.locator('#round')).toHaveText('Round 2 of 10')
@@ -572,11 +574,18 @@ test('registered Cast receiver works from static files without a room or video s
   await expect(tv.locator('#bonus')).toHaveText('+144 pts')
   await expect(tv.locator('.guesser dt')).toHaveText(solved.names[1])
   await expect(tv.locator('dt').first()).toHaveText('Hal')
-  for (const [width, height] of [[1280, 720], [1024, 768], [1024, 600]]) {
+  const answer = tv.locator('#answer')
+  await expect(answer).toHaveText(solved.word)
+  for (const [width, height] of [[1280, 720], [1024, 768], [1024, 600], [1600, 900]]) {
     await tv.setViewportSize({ width, height })
-    for (const target of [banner, board, image]) await expect(target).toBeInViewport({ ratio: 1 })
+    for (const target of [banner, board, image, answer, invite, tv.locator('dl')]) await expect(target).toBeInViewport({ ratio: 1 })
     expect(await tv.evaluate(() => document.documentElement.scrollHeight)).toBe(height)
   }
+  await tv.setViewportSize({ width: 1280, height: 1024 })
+  await deliver({ ...waiting, game: { ...solved, word: 'jumping through hoops' }, strokes: [stroke] })
+  await expect(answer).toHaveText('jumping through hoops')
+  await expect(invite).toBeInViewport({ ratio: 1 })
+  expect(await tv.evaluate(() => document.documentElement.scrollHeight)).toBe(1024)
   const expired = structuredClone(group)
   applyAction(expired, { type: 'timeout' }, expired.deadline)
   await deliver({ ...waiting, game: expired })
