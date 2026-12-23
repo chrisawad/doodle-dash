@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react'
+import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react'
 import { Check, Eraser, Trash2, Undo2 } from 'lucide-react'
 import type { Ink, Stroke } from './protocol.ts'
 import { paintStroke } from './paint.ts'
@@ -30,7 +30,7 @@ const sizes = [
 const width = 1000,
   height = 750
 
-type Props = { strokes: Stroke[]; editable: boolean; onInk?: (ink: Ink) => void }
+type Props = { strokes: Stroke[]; editable: boolean; onInk?: (ink: Ink) => void; children?: ReactNode }
 
 export function addInk(strokes: Stroke[], ink: Ink): Stroke[] {
   switch (ink.type) {
@@ -103,7 +103,7 @@ function setupToolbar(bar: HTMLDivElement, id: string) {
   }
 }
 
-export default function Board({ strokes, editable, onInk }: Props) {
+export default function Board({ strokes, editable, onInk, children }: Props) {
   const id = useId()
   const canvas = useRef<HTMLCanvasElement>(null)
   const toolbar = useRef<HTMLDivElement>(null)
@@ -243,36 +243,39 @@ export default function Board({ strokes, editable, onInk }: Props) {
 
   return (
     <div className="ink-board">
-      <button
-        type="button"
-        className="ink-frame"
-        aria-label="Drawing area"
-        aria-pressed={penDown}
-        aria-describedby={id + '-keys'}
-        onPointerDown={down}
-        onPointerMove={move}
-        onPointerUp={finish}
-        onPointerCancel={finish}
-        onLostPointerCapture={finish}
-        onContextMenu={(e) => e.preventDefault()}
-        onKeyDown={moveCursor}
-        onBlur={() => setPenDown(false)}
-        onClick={(e) => {
-          if (e.detail !== 0 || pointer.current) return
-          if (!penDown) start(cursor)
-          setPenDown(!penDown)
-        }}
-      >
-        {image}
-        <span
-          className="ink-cursor"
-          aria-hidden="true"
-          style={{ left: (cursor[0] / width) * 100 + '%', top: (cursor[1] / height) * 100 + '%' }}
-        />
-      </button>
-      <span className="ink-keys" id={id + '-keys'}>
-        Move with arrow keys. Press Space to start or stop drawing.
-      </span>
+      <div className="ink-surface">
+        <button
+          type="button"
+          className="ink-frame"
+          aria-label="Drawing area"
+          aria-pressed={penDown}
+          aria-describedby={id + '-keys'}
+          onPointerDown={down}
+          onPointerMove={move}
+          onPointerUp={finish}
+          onPointerCancel={finish}
+          onLostPointerCapture={finish}
+          onContextMenu={(e) => e.preventDefault()}
+          onKeyDown={moveCursor}
+          onBlur={() => setPenDown(false)}
+          onClick={(e) => {
+            if (e.detail !== 0 || pointer.current) return
+            if (!penDown) start(cursor)
+            setPenDown(!penDown)
+          }}
+        >
+          {image}
+          <span
+            className="ink-cursor"
+            aria-hidden="true"
+            style={{ left: (cursor[0] / width) * 100 + '%', top: (cursor[1] / height) * 100 + '%' }}
+          />
+        </button>
+        <span className="ink-keys" id={id + '-keys'}>
+          Move with arrow keys. Press Space to start or stop drawing.
+        </span>
+        {children}
+      </div>
       <div
         className="ink-toolbar"
         role="toolbar"

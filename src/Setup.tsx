@@ -213,6 +213,7 @@ export function Setup({ mode, onMode, initial, ref }: {
   return (
     <form
       className={mode === 'create' ? 'panel setup two-phones' : 'panel setup'}
+      data-mode={mode}
       method="post"
       action={import.meta.env.BASE_URL}
       aria-label="Game setup"
@@ -297,7 +298,7 @@ export function Setup({ mode, onMode, initial, ref }: {
         </fieldset>
       )}
       {!watch && (
-        <fieldset hidden={fun} disabled={fun || busy}>
+        <fieldset className="players-field" hidden={fun} disabled={fun || busy}>
           <legend>{local ? 'Players' : nameLabel}</legend>
           {publicGame && (
             <p className="public-hint" id="public-hint">

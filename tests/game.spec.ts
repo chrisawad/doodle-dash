@@ -18,7 +18,7 @@ test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true
 const press = (page: Page, name: string) => page.getByRole('button', { name, exact: true }).click()
 test('top help explains points, the first-minute bonus and extra time', async ({ page }) => {
   await page.goto(root)
-  await press(page, 'Scoring and how to play')
+  await press(page, 'Scoring & rules · How to play')
   const dialog = page.getByRole('dialog', { name: 'How scoring works' })
   await expect(dialog.locator('dd')).toHaveText(['50 pts', '100 pts + bonus'])
   await expect(dialog).toContainText('first minute')

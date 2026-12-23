@@ -26,7 +26,7 @@ export function GameOptions({ options, busy = false, fun = false }: {
     setSeconds(String(Math.max(1, Math.min(MAX_TURN_SECONDS, Math.round(Number(seconds)) + delta))))
   return (
     <>
-      <fieldset disabled={busy}>
+      <fieldset className="levels-field" disabled={busy}>
         <legend>Difficulty</legend>
         <div className="options levels">
           {(['easy', 'medium', 'hard'] as const).map((level, i) => (

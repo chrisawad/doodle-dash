@@ -244,7 +244,7 @@ function App() {
             </button>
           )}
           {!watching && (
-            <button type="button" className="top-btn" onClick={() => show('help')} aria-label="Scoring and how to play">
+            <button type="button" className="top-btn" onClick={() => show('help')} aria-label="Scoring &amp; rules · How to play">
               <CircleHelp />
               <span>Scoring &amp; rules</span>
             </button>

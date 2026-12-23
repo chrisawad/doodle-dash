@@ -41,7 +41,7 @@ export function KidsSwitch() {
       </span>
       <span>
         Kids mode
-        <small id="kids-hint">Speech and pictures on this device</small>
+        <small id="kids-hint">Speech &amp; pictures here</small>
       </span>
       <input
         type="checkbox"

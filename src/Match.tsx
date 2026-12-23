@@ -218,7 +218,9 @@ function Drawing({ game }: { game: Game }) {
         {game.deadline > 0 && <Clock game={game} />}
       </div>
       {kids && help.problem && <p role="status">{help.problem}</p>}
-      <Board strokes={strokes} editable={artist} onInk={draw} />
+      <Board strokes={strokes} editable={artist} onInk={draw}>
+        {artist && <div className="drawing-score"><Scores game={game} /><Round game={game} /></div>}
+      </Board>
       {watching && <TvInvite />}
       {artist ? (
         <>
@@ -227,7 +229,7 @@ function Drawing({ game }: { game: Game }) {
           <p className="instruction" role="status">
             {miss
               ? (other ?? 'Someone') + ' guessed “' + miss + '”'
-              : 'Tap when ' + (other ?? 'someone') + ' guesses correctly out loud.'}
+              : 'Tap when ' + (other ?? 'someone') + ' says the answer.'}
           </p>
         </>
       ) : watching ? (
@@ -242,8 +244,8 @@ function Drawing({ game }: { game: Game }) {
       ) : (
         <p className="queued-notice">You’re watching. You’ll play in the next game.</p>
       )}
-      <Scores game={game} />
-      {!(game.fun && watching) && <Round game={game} />}
+      {!artist && <Scores game={game} />}
+      {!artist && !(game.fun && watching) && <Round game={game} />}
     </section>
   )
 }
