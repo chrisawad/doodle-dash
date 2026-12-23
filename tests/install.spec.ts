@@ -22,7 +22,14 @@ test('Install fits next to Cast on setup and opens help when no prompt is availa
     expect(fits, `Header at ${width}px`).toBe(true)
   }
   await install(page).click()
-  await expect(page.getByRole('dialog', { name: 'Install app' })).toContainText('Add to Home Screen')
+  const guide = page.getByRole('dialog', { name: 'Install app' })
+  await expect(guide).toContainText('Add to Home Screen')
+  if (await page.evaluate(() => window.isSecureContext)) {
+    await expect(guide).toContainText('inside another app')
+    await expect(guide).not.toContainText('HTTPS')
+  } else {
+    await expect(guide).toContainText('HTTPS')
+  }
   await page.getByRole('button', { name: 'Close' }).click()
   await page.getByPlaceholder('Player 1').fill('Anna')
   await page.getByPlaceholder('Player 2').fill('Tyler')

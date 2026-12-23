@@ -180,7 +180,10 @@ export function Install({ close }: { close: () => void }) {
         In Safari, tap Share, then <strong>Add to Home Screen</strong>.
       </p>
       <div className="tip">
-        <Download size={20} /> Open in a full browser on HTTPS to install.
+        <Download size={20} />
+        {window.isSecureContext
+          ? 'If you opened the game inside another app, open the link in your browser first.'
+          : 'Open the game’s HTTPS link in your browser to install it.'}
       </div>
     </Modal>
   )
