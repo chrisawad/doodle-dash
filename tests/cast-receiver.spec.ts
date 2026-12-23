@@ -584,6 +584,14 @@ test('registered Cast receiver works from static files without a room or video s
   await tv.setViewportSize({ width: 1280, height: 1024 })
   await deliver({ ...waiting, game: { ...solved, word: 'jumping through hoops' }, strokes: [stroke] })
   await expect(answer).toHaveText('jumping through hoops')
+  for (const label of [tv.locator('#round'), tv.locator('#code')]) {
+    const fits = await label.evaluate((element) => {
+      const text = document.createRange()
+      text.selectNodeContents(element)
+      return text.getClientRects().length === 1 && element.scrollWidth <= element.clientWidth
+    })
+    expect(fits).toBe(true)
+  }
   await expect(invite).toBeInViewport({ ratio: 1 })
   expect(await tv.evaluate(() => document.documentElement.scrollHeight)).toBe(1024)
   const expired = structuredClone(group)

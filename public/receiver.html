@@ -124,7 +124,7 @@
       aside { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1.55vmin }
       h1 img { display: block; width: 100%; height: auto }
       #round:empty { display: none }
-      #round { display: flex; gap: 1.3vmin; align-items: center; justify-content: center; font-size: 2.95vmin }
+      #round { display: flex; white-space: nowrap; gap: 1.3vmin; align-items: center; justify-content: center; font-size: 2.95vmin }
       #round::before, #round::after {
         content: '';
         background: var(--ink);
@@ -154,7 +154,7 @@
       }
       #replay svg { width: 3.6vmin; height: 2.6vmin }
       #clock { font-size: 6.2vmin; line-height: 1.1; font-variant-numeric: tabular-nums; letter-spacing: -.04em }
-      #answer:not(:empty) { font-size: 4.5vmin; margin-block: .6vmin; text-transform: capitalize }
+      #answer:not(:empty) { font-size: 4.5vmin; margin-block: .6vmin; margin-inline: -.2vmin; padding-inline: .2vmin; text-transform: capitalize }
       #watch, #track { display: none }
       .timed #watch { display: flex; gap: 1.4vmin; align-items: center; justify-content: center }
       #watch svg { width: 5.4vmin; height: 5.4vmin; transform: rotate(-10deg) }
@@ -226,6 +226,7 @@
       #invite.waiting .arrow, #invite[aria-pressed="true"] .arrow { display: none }
       #invite > span { font-size: .91em }
       #code {
+        font-family: ui-monospace, monospace; white-space: nowrap;
         display: block; font-size: 1.08em; margin-top: .35em; letter-spacing: .09em;
         border: .3vmin solid; border-radius: 1.25vmin; background: #ffdf55; padding: .45vmin .85vmin;
       }
@@ -233,7 +234,7 @@
       @media (any-pointer: coarse) { #zoom-hint { display: block } }
       #invite.waiting { flex-direction: column; padding: 2vmin }
       #invite.waiting img { width: 96% }
-      @media (max-aspect-ratio: 4/3) {
+      @media (max-aspect-ratio: 8/5) {
         aside { gap: 1vmin }
         #answer:not(:empty) { line-height: 1.05; margin-block: .4vmin }
       }
